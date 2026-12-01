@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/OpenTDFKit",
       "state" : {
-        "revision" : "c65126d2120ad5d348d3caeb7aab73cdf9cdac50",
-        "version" : "5.1.0"
+        "revision" : "3f9f0f3352bb361f95eb684e5beb6bd3379bbe4f",
+        "version" : "5.2.0"
       }
     },
     {
