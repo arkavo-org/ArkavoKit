@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/iroh-swift",
       "state" : {
-        "revision" : "af813bd402dfa607072255eb2f5e3aab254a1719",
-        "version" : "0.8.0"
+        "revision" : "069c7dae4f67734b86a847f442bb9ecb772632e4",
+        "version" : "0.8.2"
       }
     },
     {
