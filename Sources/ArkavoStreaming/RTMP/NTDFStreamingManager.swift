@@ -237,7 +237,7 @@ public actor NTDFStreamingManager {
             let item = try await collection.encryptItem(plaintext: frame.data)
 
             // Serialize to wire format (containerFraming: IV + length + ciphertext+tag)
-            let encryptedData = await collection.serialize(item: item)
+            let encryptedData = try await collection.serialize(item: item)
 
             // Create modified frame with encrypted payload
             let encryptedFrame = EncodedVideoFrame(
@@ -266,7 +266,7 @@ public actor NTDFStreamingManager {
         do {
             // Encrypt audio data
             let item = try await collection.encryptItem(plaintext: frame.data)
-            let encryptedData = await collection.serialize(item: item)
+            let encryptedData = try await collection.serialize(item: item)
 
             let encryptedFrame = EncodedAudioFrame(
                 data: encryptedData,
@@ -478,6 +478,6 @@ public actor NTDFStreamingManager {
             throw NTDFStreamingError.notInitialized
         }
         let item = try await collection.encryptItem(plaintext: data)
-        return await collection.serialize(item: item)
+        return try await collection.serialize(item: item)
     }
 }

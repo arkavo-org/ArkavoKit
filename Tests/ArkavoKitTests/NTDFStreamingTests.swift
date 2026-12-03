@@ -122,7 +122,7 @@ final class NTDFStreamingTests: XCTestCase {
         // Encrypt test data
         let testData = "Hello NTDF-RTMP!".data(using: .utf8)!
         let item = try await collection.encryptItem(plaintext: testData)
-        let serialized = await collection.serialize(item: item)
+        let serialized = try await collection.serialize(item: item)
 
         XCTAssertGreaterThan(serialized.count, testData.count, "Encrypted data should be larger")
 
