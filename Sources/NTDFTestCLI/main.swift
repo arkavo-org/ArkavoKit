@@ -177,7 +177,7 @@ struct NTDFTestCLI {
         // Test encryption
         let testData = "Hello NTDF-RTMP!".data(using: .utf8)!
         let item = try await collection.encryptItem(plaintext: testData)
-        let serialized = await collection.serialize(item: item)
+        let serialized = try await collection.serialize(item: item)
 
         guard serialized.count > testData.count else {
             throw TestError("Encrypted data should be larger than plaintext")
@@ -452,7 +452,7 @@ extension NTDFTestCLI {
         print("\n  Step 3: Encrypting test data...")
         let testData = "Hello NTDF Key Test!".data(using: .utf8)!
         let item = try await collection.encryptItem(plaintext: testData)
-        let encryptedData = await collection.serialize(item: item)
+        let encryptedData = try await collection.serialize(item: item)
         print("  Encrypted \(testData.count) bytes -> \(encryptedData.count) bytes")
 
         print("\n  Step 4: Generating NTDF token for subscriber...")

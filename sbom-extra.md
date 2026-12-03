@@ -15,7 +15,7 @@ declares a binary target. Repeat that check when a new package appears in the lo
 
 | Component | Where it comes from | What is inside | Review |
 | --- | --- | --- | --- |
-| `IrohSwiftFFI.xcframework` | Binary target of the `iroh-swift` package (`from: 0.5.0` in `Package.swift`), downloaded as `https://github.com/arkavo-org/iroh-swift/releases/download/<version>/IrohSwiftFFI.xcframework.zip` and verified by the checksum in that package's `Package.swift`. The version is the `iroh-swift` pin in `Package.resolved`. | A Rust static library built from `rust/` in the iroh-swift repo: `iroh`, `iroh-blobs`, `iroh-docs`, `iroh-gossip`, `tokio`, `rustls`, `ring` and their transitive crates. The exact crate versions are in `rust/Cargo.lock` at the pinned tag. | On each iroh-swift bump, read `rust/Cargo.lock` at the new tag and check it against RustSec/OSV. iroh-swift is not yet gated in CI. |
+| `IrohSwiftFFI.xcframework` | Binary target of the `iroh-swift` package (`from: 0.10.0` in `Package.swift`), downloaded as `https://github.com/arkavo-org/iroh-swift/releases/download/<version>/IrohSwiftFFI.xcframework.zip` and verified by the checksum in that package's `Package.swift`. The version is the `iroh-swift` pin in `Package.resolved`. | A Rust static library built from `rust/` in the iroh-swift repo: `iroh`, `iroh-blobs`, `tokio`, `rustls`, `aws-lc-rs` (the TLS provider, with ML-KEM-1024 key exchange first), `ring` and their transitive crates. The exact crate versions are in `rust/Cargo.lock` at the pinned tag. | On each iroh-swift bump, read `rust/Cargo.lock` at the new tag and check it against RustSec/OSV. iroh-swift is not yet gated in CI. |
 
 ## Outside this repo
 
