@@ -407,6 +407,8 @@ final class StreamingAuditFixesTests: XCTestCase {
         XCTAssertEqual(body["dissem"] as? [String], ["user-123"])
     }
 
+    /// Deprecated itself so that building decryptors without a collection header does not warn.
+    @available(*, deprecated)
     func testStreamingCollectionDecryptorRejectsShortPayloadAndCapsRotatedKeys() async throws {
         let key = SymmetricKey(size: .bits256)
         let baseDecryptor = NanoTDFCollectionDecryptor.withUnwrappedKey(symmetricKey: key, cipher: .aes256GCM128)

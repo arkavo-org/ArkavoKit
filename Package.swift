@@ -49,10 +49,6 @@ let package = Package(
             targets: ["NTDFTestCLI"]
         ),
         .executable(
-            name: "tdf-create",
-            targets: ["TDFCreateCLI"]
-        ),
-        .executable(
             name: "tdf-fetch",
             targets: ["TDFFetchCLI"]
         ),
@@ -66,10 +62,12 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/arkavo-org/OpenTDFKit", from: "5.2.0"),
+        .package(url: "https://github.com/arkavo-org/OpenTDFKit", from: "6.0.0"),
         .package(url: "https://github.com/arkavo-org/iroh-swift", from: "0.10.0"),
         .package(url: "https://github.com/weichsel/ZIPFoundation", from: "0.9.21"),
-        .package(url: "https://github.com/arkavo-org/ArkavoMediaKit", from: "0.5.1")
+        // TODO(before merge): back to `from: "0.6.0"` once ArkavoMediaKit tags the ML-KEM-1024 key-envelope release.
+        // The branch pin lets CI build against it until then; a branch dependency cannot ship in a release.
+        .package(url: "https://github.com/arkavo-org/ArkavoMediaKit", branch: "feat/fairplay-mlkem-envelope")
     ],
     targets: [
         .target(
@@ -166,16 +164,6 @@ let package = Package(
             name: "NTDFTestCLI",
             dependencies: ["ArkavoStreaming", "ArkavoMedia", "OpenTDFKit"],
             swiftSettings: pinnedDeprecationSwiftSettings
-        ),
-        .executableTarget(
-            name: "TDFCreateCLI",
-            dependencies: [
-                "ArkavoSocial",
-                .product(name: "IrohSwift", package: "iroh-swift"),
-                .product(name: "ArkavoMediaKit", package: "ArkavoMediaKit"),
-                "OpenTDFKit",
-            ],
-            swiftSettings: sharedSwiftSettings
         ),
         .executableTarget(
             name: "TDFFetchCLI",
