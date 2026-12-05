@@ -5,7 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/ArkavoMediaKit",
       "state" : {
-        "revision" : "ad1d34cc8be7c86516f2a236035a97e2c859c43f"
+        "revision" : "ad1d34cc8be7c86516f2a236035a97e2c859c43f",
+        "version" : "0.6.0"
       }
     },
     {
