@@ -4,6 +4,8 @@
 # VideoEncoder: the receiver API has no real-time switch. Without expectsMediaDataInRealTime the
 # writer holds video back to interleave it with audio, and drops it after a pause (PauseResumeTests).
 # NanoTDF: the NTDF stream's wire format; moving off it changes the bytes the receivers read.
+# withUnwrappedKey(symmetricKey:cipher:): deprecated in OpenTDFKit 6. The verifying overload checks the collection
+# header's policy binding before decryption, which changes what a live NTDF subscriber accepts; a change of its own.
 Sources/ArkavoRecorder/VideoEncoder.swift: 'expectsMediaDataInRealTime' was deprecated in macOS 27.0: Use the input receiver's appendImmediately(...) method instead
 Sources/ArkavoRecorder/VideoEncoder.swift: 'expectsMediaDataInRealTime' was deprecated in macOS 27.0: Use the input receiver's appendImmediately(...) method instead
 Sources/ArkavoSocial/ArkavoClient.swift: 'NanoTDF' is deprecated: NanoTDF is deprecated. Use TDFCBORBuilder instead. See docs/NANOTDF_MIGRATION.md
@@ -12,3 +14,5 @@ Sources/ArkavoStreaming/RTMP/NTDFStreamingManager.swift: 'NanoTDFCollectionBuild
 Sources/ArkavoStreaming/RTMP/NTDFStreamingManager.swift: 'NanoTDFCollectionBuilder' is deprecated: NanoTDF is deprecated. Use TDFCBORBuilder instead. See docs/NANOTDF_MIGRATION.md
 Sources/NTDFTestCLI/main.swift: 'NanoTDFCollectionBuilder' is deprecated: NanoTDF is deprecated. Use TDFCBORBuilder instead. See docs/NANOTDF_MIGRATION.md
 Sources/NTDFTestCLI/main.swift: 'NanoTDFCollectionBuilder' is deprecated: NanoTDF is deprecated. Use TDFCBORBuilder instead. See docs/NANOTDF_MIGRATION.md
+Sources/ArkavoStreaming/RTMP/NTDFStreamingSubscriber.swift: 'withUnwrappedKey(symmetricKey:cipher:)' is deprecated: Use withUnwrappedKey(header:symmetricKey:) so the collection policy binding is verified before decryption.
+Sources/NTDFTestCLI/main.swift: 'withUnwrappedKey(symmetricKey:cipher:)' is deprecated: Use withUnwrappedKey(header:symmetricKey:) so the collection policy binding is verified before decryption.
