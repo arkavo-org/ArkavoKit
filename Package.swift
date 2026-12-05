@@ -65,9 +65,10 @@ let package = Package(
         .package(url: "https://github.com/arkavo-org/OpenTDFKit", from: "6.0.0"),
         .package(url: "https://github.com/arkavo-org/iroh-swift", from: "0.10.0"),
         .package(url: "https://github.com/weichsel/ZIPFoundation", from: "0.9.21"),
-        // TODO(before merge): back to `from: "0.6.0"` once ArkavoMediaKit tags the ML-KEM-1024 key-envelope release.
-        // The branch pin lets CI build against it until then; a branch dependency cannot ship in a release.
-        .package(url: "https://github.com/arkavo-org/ArkavoMediaKit", branch: "feat/fairplay-mlkem-envelope")
+        // TODO(before merge): back to `from: "0.6.0"` once ArkavoMediaKit tags 0.6.0, the ML-KEM-1024 key-envelope
+        // release. This revision is ArkavoMediaKit main with #19 merged, the commit 0.6.0 is to tag; a revision
+        // dependency cannot ship in a release.
+        .package(url: "https://github.com/arkavo-org/ArkavoMediaKit", revision: "ad1d34cc8be7c86516f2a236035a97e2c859c43f")
     ],
     targets: [
         .target(

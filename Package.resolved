@@ -1,22 +1,11 @@
 {
-  "originHash" : "5e371e61ea2c0b33e44ccb73d95392bed34c0cbefbd975f3aa54fdd1baf6ee6f",
   "pins" : [
     {
       "identity" : "arkavomediakit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/ArkavoMediaKit",
       "state" : {
-        "revision" : "73b12aa82488b469c1fda9fb17be6afa008ae5e8",
-        "version" : "0.5.1"
-      }
-    },
-    {
-      "identity" : "cryptoswift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/krzyzanowskim/CryptoSwift",
-      "state" : {
-        "revision" : "f2a627b84c1ff96f21ac2fcb623ab36142dd5512",
-        "version" : "1.10.0"
+        "revision" : "ad1d34cc8be7c86516f2a236035a97e2c859c43f"
       }
     },
     {
@@ -33,8 +22,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/OpenTDFKit",
       "state" : {
-        "revision" : "3f9f0f3352bb361f95eb684e5beb6bd3379bbe4f",
-        "version" : "5.2.0"
+        "revision" : "cc3fc466573a6cec2f44ba34018b668cc735bed2",
+        "version" : "6.0.0"
       }
     },
     {
