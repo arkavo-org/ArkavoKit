@@ -5,6 +5,7 @@ The program's evaluator (conformance-public/asset-rubrics/c2pa_conformance_rubri
 exits 0 even when rules fail. This runner:
 
   1. produces crJSON with `c2patool <asset> --crjson` (optionally with trust anchors),
+     or with `c2pa-verify` when `--c2pa-verify PATH` is supplied,
   2. runs the program rubric for the chosen spec and the integrity rubric,
   3. prints a pass/fail/warn table per rubric with each failing rule and its report text,
   4. on a MOV/MP4/M4A, runs the container checks in container_checks.py (T14 placement,
@@ -83,6 +84,62 @@ def make_crjson(asset, anchors, out_dir):
     except json.JSONDecodeError as exc:
         fail_usage(f"c2patool output is not JSON ({exc}); see {raw_path}")
     if not data.get("manifests"):
+        fail_usage(f"no manifests in crJSON; see {raw_path}")
+    return raw_path, data
+
+
+def build_c2pa_verify_command(
+    c2pa_verify,
+    asset,
+    out_path,
+    trust_anchors=None,
+    tsa_anchors=None,
+    validation_time=None,
+    server=None,
+):
+    cmd = [str(c2pa_verify), str(asset), "--out", str(out_path)]
+    if trust_anchors:
+        cmd += ["--trust-anchors", str(trust_anchors)]
+    if tsa_anchors:
+        cmd += ["--tsa-anchors", str(tsa_anchors)]
+    if validation_time:
+        cmd += ["--validation-time", str(validation_time)]
+    if server:
+        cmd += ["--server", str(server)]
+    return cmd
+
+
+def make_crjson_with_harness(
+    c2pa_verify,
+    asset,
+    trust_anchors,
+    tsa_anchors,
+    validation_time,
+    server,
+    out_dir,
+):
+    raw_path = out_dir / "asset.crjson.json"
+    cmd = build_c2pa_verify_command(
+        c2pa_verify,
+        asset,
+        raw_path,
+        trust_anchors=trust_anchors,
+        tsa_anchors=tsa_anchors,
+        validation_time=validation_time,
+        server=server,
+    )
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    (out_dir / "c2pa-verify.stderr.txt").write_text(proc.stderr)
+    if proc.returncode != 0:
+        fail_usage(f"c2pa-verify exited {proc.returncode}: {proc.stderr.strip()[:500]}")
+    if not raw_path.is_file():
+        fail_usage(f"c2pa-verify did not write {raw_path}")
+    raw_text = raw_path.read_text()
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        fail_usage(f"c2pa-verify output is not JSON ({exc}); see {raw_path}")
+    if not isinstance(data, dict) or not data.get("manifests"):
         fail_usage(f"no manifests in crJSON; see {raw_path}")
     return raw_path, data
 
@@ -174,6 +231,12 @@ def main():
                         help="python with the evaluator's requirements (default: this one)")
     parser.add_argument("--c2pa-sign", type=Path, metavar="PATH",
                         help="c2pa-sign binary: also check it refuses the signed file (T9)")
+    parser.add_argument("--c2pa-verify", type=Path, metavar="PATH",
+                        help="c2pa-verify harness binary: produce crJSON via C2PAVerifier instead of c2patool")
+    parser.add_argument("--verify-server", metavar="URL",
+                        help="validation server URL passed to c2pa-verify --server")
+    parser.add_argument("--validation-time", metavar="RFC3339",
+                        help="RFC 3339 validation timestamp passed to c2pa-verify --validation-time")
     parser.add_argument("--unsigned", type=Path, metavar="PATH",
                         help="the file before signing: also check the embedding changed no stream or packet (T10)")
     parser.add_argument("--transplant-from", type=Path, metavar="PATH",
@@ -210,6 +273,13 @@ def main():
     out_dir = args.out or args.asset.with_name(args.asset.name + ".conformance")
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    if (args.verify_server or args.validation_time) and not args.c2pa_verify:
+        fail_usage("--verify-server and --validation-time require --c2pa-verify")
+    if args.c2pa_verify and not args.c2pa_verify.is_file():
+        fail_usage(f"no such c2pa-verify binary: {args.c2pa_verify}")
+    if args.asset.suffix == ".json" and args.c2pa_verify:
+        fail_usage("--c2pa-verify applies when producing crJSON from an asset, not a crJSON file")
+
     anchors = None
     if args.asset.suffix == ".json":
         if args.trust_anchors or args.tsa_anchors:
@@ -226,7 +296,18 @@ def main():
         if pems:
             anchors = out_dir / "trust-anchors.pem"
             anchors.write_text("".join(Path(p).read_text().rstrip("\n") + "\n" for p in pems))
-        crjson_path, data = make_crjson(args.asset, anchors, out_dir)
+        if args.c2pa_verify:
+            crjson_path, data = make_crjson_with_harness(
+                args.c2pa_verify,
+                args.asset,
+                args.trust_anchors,
+                args.tsa_anchors,
+                args.validation_time,
+                args.verify_server,
+                out_dir,
+            )
+        else:
+            crjson_path, data = make_crjson(args.asset, anchors, out_dir)
 
     codes = validation_codes(data)
     generator = data.get("jsonGenerator", {})

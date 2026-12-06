@@ -2,23 +2,23 @@ import Foundation
 
 /// The C2PA manifest box for ISO BMFF files (MOV, MP4, M4A): a top-level
 /// `uuid` box with the C2PA extended type whose payload is the JUMBF manifest store.
-enum C2PAManifestBox {
-    static let c2paUUID = Data([
+public enum C2PAManifestBox: Sendable {
+    public static let c2paUUID = Data([
         0xD8, 0xFE, 0xC3, 0xD6, 0x1B, 0x0E, 0x48, 0x3C,
         0x92, 0x97, 0x58, 0x28, 0x87, 0x7E, 0xC4, 0x81,
     ])
 
     /// size + `uuid` + extended type + version/flags + "manifest\0" + merkle offset
-    static let headerSize = 4 + 4 + 16 + 4 + 9 + 8
+    public static let headerSize = 4 + 4 + 16 + 4 + 9 + 8
 
     /// Largest box the signer writes. A signed manifest with its certificate chain and
     /// timestamp is about 20 KiB; a size from the server beyond this is refused rather
     /// than shifting the media by it.
-    static let maxSize = 1024 * 1024
+    public static let maxSize = 1024 * 1024
 
     /// A box of `size` bytes (default: just large enough). The spec (A.5.3) allows
     /// unused zero padding after the manifest store inside the box.
-    static func make(jumbf: Data, size: Int? = nil) -> Data {
+    public static func make(jumbf: Data, size: Int? = nil) -> Data {
         let size = size ?? headerSize + jumbf.count
         precondition(size >= headerSize + jumbf.count, "manifest larger than its box")
         var box = Data(capacity: size)
@@ -32,32 +32,60 @@ enum C2PAManifestBox {
         box.append(Data(count: size - box.count))
         return box
     }
+
+    /// A C2PA manifest store is one JUMBF superbox (`jumb`) spanning the whole manifest.
+    public static func isManifestStore(_ data: Data) -> Bool {
+        let bytes = [UInt8](data.prefix(16))
+        guard bytes.count >= 8, bytes[4..<8].elementsEqual("jumb".utf8) else { return false }
+        var size = bytes[0..<4].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        if size == 1 {
+            guard bytes.count == 16 else { return false }
+            size = bytes[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            guard size >= 16 else { return false }
+        } else {
+            guard size >= 8 else { return false }
+        }
+        return size == UInt64(data.count)
+    }
 }
 
-/// Top-level box of an ISO BMFF file
-struct BMFFBox: Equatable {
-    let type: String
-    let offset: UInt64
+/// Top-level box of an ISO BMFF file.
+public struct BMFFBox: Equatable, Sendable {
+    public let type: String
+    public let offset: UInt64
     /// 0 means the box runs to the end of the file
-    let size: UInt64
+    public let size: UInt64
     /// Extended type of a `uuid` box
-    let userType: Data?
+    public let userType: Data?
 
-    var isC2PAManifest: Bool {
+    public init(type: String, offset: UInt64, size: UInt64, userType: Data?) {
+        self.type = type
+        self.offset = offset
+        self.size = size
+        self.userType = userType
+    }
+
+    public var isC2PAManifest: Bool {
         type == "uuid" && userType == C2PAManifestBox.c2paUUID
     }
 
-    /// The top-level boxes of a file, read up to the first one that doesn't parse
-    struct Scan {
-        let boxes: [BMFFBox]
-        let fileSize: UInt64
+    /// The top-level boxes of a file, read up to the first one that doesn't parse.
+    public struct Scan: Sendable {
+        public let boxes: [BMFFBox]
+        public let fileSize: UInt64
         /// Whether the boxes run exactly to the end of the file
-        let isComplete: Bool
+        public let isComplete: Bool
+
+        public init(boxes: [BMFFBox], fileSize: UInt64, isComplete: Bool) {
+            self.boxes = boxes
+            self.fileSize = fileSize
+            self.isComplete = isComplete
+        }
     }
 
     /// Reads the top-level box headers. Returns nil when the file does not parse
     /// as a sequence of boxes that ends exactly at end of file.
-    static func topLevelBoxes(in url: URL) throws -> [BMFFBox]? {
+    public static func topLevelBoxes(in url: URL) throws -> [BMFFBox]? {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let scan = try scan(handle)
@@ -65,8 +93,8 @@ struct BMFFBox: Equatable {
     }
 
     /// Reads the top-level box headers through `handle`, keeping the boxes before any
-    /// damage, so a damaged file still shows what it held
-    static func scan(_ handle: FileHandle) throws -> Scan {
+    /// damage, so a damaged file still shows what it held.
+    public static func scan(_ handle: FileHandle) throws -> Scan {
         let fileSize = try handle.seekToEnd()
 
         var boxes: [BMFFBox] = []

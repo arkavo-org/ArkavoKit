@@ -34,6 +34,12 @@ let package = Package(
             name: "ArkavoC2PA",
             targets: ["ArkavoC2PA"]
         ),
+        // Verify-only C2PA product for viewers (e.g. arkavo-ios): zero third-party
+        // dependencies and no signing client or token-handling code.
+        .library(
+            name: "ArkavoC2PAVerify",
+            targets: ["ArkavoC2PAVerify"]
+        ),
         .library(
             name: "ArkavoStore",
             targets: ["ArkavoStore"]
@@ -59,6 +65,10 @@ let package = Package(
         .executable(
             name: "c2pa-sign",
             targets: ["C2PASignCLI"]
+        ),
+        .executable(
+            name: "c2pa-verify",
+            targets: ["C2PAVerifyCLI"]
         ),
     ],
     dependencies: [
@@ -131,13 +141,23 @@ let package = Package(
             swiftSettings: sharedSwiftSettings
         ),
         .target(
-            name: "ArkavoC2PA",
+            name: "ArkavoC2PAVerify",
             dependencies: [],
+            swiftSettings: sharedSwiftSettings
+        ),
+        .target(
+            name: "ArkavoC2PA",
+            dependencies: ["ArkavoC2PAVerify"],
             swiftSettings: sharedSwiftSettings
         ),
         .testTarget(
             name: "ArkavoC2PATests",
-            dependencies: ["ArkavoC2PA"],
+            dependencies: ["ArkavoC2PA", "C2PAVerifyCLI"],
+            swiftSettings: sharedSwiftSettings
+        ),
+        .testTarget(
+            name: "ArkavoC2PATestsVerifyOnly",
+            dependencies: ["ArkavoC2PAVerify"],
             swiftSettings: sharedSwiftSettings
         ),
         .target(
@@ -182,6 +202,11 @@ let package = Package(
         .executableTarget(
             name: "C2PASignCLI",
             dependencies: ["ArkavoC2PA"],
+            swiftSettings: sharedSwiftSettings
+        ),
+        .executableTarget(
+            name: "C2PAVerifyCLI",
+            dependencies: ["ArkavoC2PAVerify"],
             swiftSettings: sharedSwiftSettings
         ),
     ]
