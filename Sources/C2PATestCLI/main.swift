@@ -10,6 +10,7 @@ import Foundation
 /// Examples:
 ///   c2pa-test tests/data/logo.png tests/data/cert.pem tests/data/private.pem
 ///   c2pa-test tests/data/logo.png tests/data/cert.pem tests/data/private.pem --server https://platform.arkavo.net
+@available(*, deprecated, message: "c2pa-opentdf-rs FFI bridge is retired; use c2pa-sign and c2pa-verify instead.")
 @main
 struct C2PATestCLI {
     static let defaultServerURL = URL(string: "https://platform.arkavo.net")!

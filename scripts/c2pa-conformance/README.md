@@ -9,7 +9,7 @@ scripts/c2pa-conformance/run.sh signed.mov \
     --tsa-anchors default
 ```
 
-- **Rubrics:** it produces crJSON with `c2patool --crjson`, then runs two rubrics: the program rubric for `--spec`, `asset-rubric-conformance0.2-spec<spec>.yml`, and `asset-rubric-integrity.yml`.
+- **Rubrics:** it produces crJSON with `c2patool --crjson` (or with `c2pa-verify` when `--c2pa-verify PATH` is given, optionally with `--verify-server URL` and `--validation-time RFC3339`), then runs two rubrics: the program rubric for `--spec`, `asset-rubric-conformance0.2-spec<spec>.yml`, and `asset-rubric-integrity.yml`.
 - **Timestamp trust:** with `--tsa-anchors`, it also requires `timeStamp.trusted`. The integrity rubric doesn't catch an informational `timeStamp.untrusted`. `default` means the C2PA TSA trust list at the pinned commit.
 - **Trust anchors:** c2patool 0.27 checks the signer and the timestamp against one anchor set, so the two PEM files are joined.
 - **Waivers:** `--waive RULE_ID` turns a documented exception into a listed waiver instead of a failure. An example is `validation:trusted_success`, while the signer still chains to a private CA. Waived failures are always printed.

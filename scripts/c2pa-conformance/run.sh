@@ -4,7 +4,8 @@
 #
 #   scripts/c2pa-conformance/run.sh <signed asset> [--spec 2.2|2.4] [--trust-anchors CA.pem]
 #                                   [--tsa-anchors C2PA-TSA-TRUST-LIST.pem] [--waive RULE_ID]...
-#                                   [--c2pa-sign PATH] [--no-container-checks]
+#                                   [--c2pa-sign PATH] [--c2pa-verify PATH] [--verify-server URL]
+#                                   [--validation-time RFC3339] [--no-container-checks]
 #
 # The first run fetches conformance-public at a pinned commit and creates a Python venv with
 # the evaluator's requirements, both under .build/c2pa-conformance. Needs git, python3 and
@@ -18,7 +19,15 @@ cache="${C2PA_CONFORMANCE_CACHE:-$here/../../.build/c2pa-conformance}"
 repo="$cache/conformance-public"
 venv="$cache/venv-${CONFORMANCE_COMMIT:0:12}"  # rebuilt when the pinned commit changes
 
-command -v c2patool >/dev/null || { echo "error: c2patool not found (brew install c2patool)" >&2; exit 2; }
+use_harness=0
+for arg in "$@"; do
+    if [ "$arg" = --c2pa-verify ]; then
+        use_harness=1
+    fi
+done
+if [ "$use_harness" -eq 0 ]; then
+    command -v c2patool >/dev/null || { echo "error: c2patool not found (brew install c2patool)" >&2; exit 2; }
+fi
 
 if [ "$(git -C "$repo" rev-parse HEAD 2>/dev/null)" != "$CONFORMANCE_COMMIT" ]; then
     rm -rf "$repo"

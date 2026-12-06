@@ -3,7 +3,8 @@ import C2paOpenTDF
 #endif
 import Foundation
 
-/// How to provide signing credentials
+/// How to provide signing credentials (deprecated: `c2pa-opentdf-rs` is retired).
+@available(*, deprecated, message: "c2pa-opentdf-rs is retired; use C2PAServerSigner for signing and C2PAVerifier for verification.")
 public enum SigningMode: Sendable {
     /// Reserved for self-signed certificate generation (not yet implemented; throws `missingSigningCertificate`)
     case selfSigned
@@ -11,7 +12,8 @@ public enum SigningMode: Sendable {
     case pemFiles(certPEM: String, keyPEM: String)
 }
 
-/// Signs content with C2PA manifests using the c2pa-opentdf-rs native library
+/// Legacy FFI wrapper for the retired `c2pa-opentdf-rs` native library.
+@available(*, deprecated, message: "c2pa-opentdf-rs is retired; use C2PAServerSigner for signing and C2PAVerifier for verification.")
 public actor C2PASigner {
     private let certPEM: String
     private let keyPEM: String
@@ -190,6 +192,7 @@ public actor C2PASigner {
 
 // MARK: - Validation Result
 
+@available(*, deprecated, message: "c2pa-opentdf-rs is retired; use C2PAVerification from C2PAVerifier instead.")
 public struct C2PAValidationResult: Sendable {
     public let isValid: Bool
     public let hasManifest: Bool
@@ -206,6 +209,7 @@ public struct C2PAValidationResult: Sendable {
 
 // MARK: - Info Result
 
+@available(*, deprecated, message: "c2pa-opentdf-rs is retired; use C2PAVerifier.hasManifest(_:) and C2PAVerifier.verify(_:) instead.")
 public struct C2PAInfo: Sendable {
     public let rawOutput: String
 

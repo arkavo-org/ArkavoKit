@@ -1,3 +1,4 @@
+import ArkavoC2PAVerify
 import Foundation
 
 /// Where the C2PA manifest box goes in an ISO BMFF file, and the `moov` rewritten to match.

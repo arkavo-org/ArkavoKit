@@ -1,3 +1,4 @@
+import ArkavoC2PAVerify
 import Foundation
 
 /// BMFF container formats accepted by the arkavo-rs signing server
@@ -13,56 +14,6 @@ public enum C2PAContainerFormat: String, Codable, Sendable {
         case "mp4", "m4a", "m4v": self = .mp4
         default: return nil
         }
-    }
-}
-
-/// [IPTC digital source types](https://cv.iptc.org/newscodes/digitalsourcetype/) for the
-/// manifest's `c2pa.created` action, named as arkavo-rs takes them (arkavo-rs#129)
-public enum C2PADigitalSourceType: String, Codable, Sendable, CaseIterable {
-    /// Captured from real life with a digital camera or recording device
-    case digitalCapture
-    /// Captured from real life, then merged from several frames by signal processing or
-    /// non-generative AI, as HDR does
-    case computationalCapture
-    /// A composite of captures of real life
-    case compositeCapture
-    /// What a screen showed
-    case screenCapture
-    /// A live recording of a virtual event, made of synthetic and optionally captured elements
-    case virtualRecording
-    /// A composite of elements of any kind
-    case composite
-    /// A composite with at least one synthetic element
-    case compositeSynthetic
-    /// A composite that includes generative AI output
-    case compositeWithTrainedAlgorithmicMedia
-    /// Made by generative AI from sampled training data
-    case trainedAlgorithmicMedia
-    /// Made by an algorithm without sampled training data
-    case algorithmicMedia
-    /// Captured, then slightly enhanced or corrected by an algorithm
-    case algorithmicallyEnhanced
-    /// A representation of data, such as a chart
-    case dataDrivenMedia
-    /// Made by a person with digital tools
-    case digitalCreation
-    /// Edited by a person
-    case humanEdits
-    /// Slightly edited by a person
-    case minorHumanEdits
-    /// Digitised from a film negative
-    case negativeFilm
-    /// Digitised from a film positive
-    case positiveFilm
-    /// Digitised from a print
-    case print
-
-    /// The term's IPTC URI, as the manifest carries it
-    public var uri: String { "http://cv.iptc.org/newscodes/digitalsourcetype/\(rawValue)" }
-
-    /// Whether the content is generative AI output, as the server's `ai_generated` means it
-    public var isAIGenerated: Bool {
-        self == .trainedAlgorithmicMedia || self == .compositeWithTrainedAlgorithmicMedia
     }
 }
 
@@ -151,25 +102,6 @@ public struct C2PASigningMetadata: Encodable, Sendable {
         try container.encodeIfPresent(digitalSourceType, forKey: .digitalSourceType)
         try container.encodeIfPresent(aiGenerated, forKey: .aiGenerated)
         try container.encodeIfPresent(software, forKey: .software)
-    }
-}
-
-/// Byte range left out of the content hash; `end` is exclusive
-public struct C2PAExclusionRange: Encodable, Equatable, Sendable {
-    public let start: UInt64
-    public let end: UInt64
-    public let boxType: String?
-
-    public init(start: UInt64, end: UInt64, boxType: String? = nil) {
-        self.start = start
-        self.end = end
-        self.boxType = boxType
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case start
-        case end
-        case boxType = "box_type"
     }
 }
 
@@ -352,14 +284,7 @@ public struct C2PASigningService: Sendable {
 
     /// Whether `url` uses HTTPS (or plain HTTP to loopback for local testing).
     static func isSecureTransportURL(_ url: URL) -> Bool {
-        let scheme = url.scheme?.lowercased()
-        if scheme == "https" {
-            return true
-        }
-        guard scheme == "http", let host = url.host?.lowercased() else {
-            return false
-        }
-        return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
+        C2PAVerifier.isSecureTransportURL(url)
     }
 
     /// Whether the manifest names `sourceType`. c2pa-rs writes the URI as a CBOR text string;
@@ -372,14 +297,7 @@ public struct C2PASigningService: Sendable {
 
     /// A C2PA manifest store is one JUMBF superbox (`jumb`) spanning the whole manifest
     static func isManifestStore(_ data: Data) -> Bool {
-        let bytes = [UInt8](data.prefix(16))
-        guard bytes.count >= 8, bytes[4..<8].elementsEqual("jumb".utf8) else { return false }
-        var size = bytes[0..<4].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        if size == 1 {
-            guard bytes.count == 16 else { return false }
-            size = bytes[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        }
-        return size == UInt64(data.count)
+        C2PAManifestBox.isManifestStore(data)
     }
 
     private struct SignResponse: Decodable {
