@@ -22,12 +22,15 @@ struct CatalogEnvelopeTests {
             == "https://patreon.arkavo.com/attr/campaign/value/123")
         #expect(CatalogEnvelope.creatorAttribute(subject: Self.owner)
             == "https://arkavo.net/attr/creator/value/\(Self.owner)")
+        #expect(CatalogEnvelope.purchaseAttribute(subject: Self.owner)
+            == "https://arkavo.net/attr/purchase/value/\(Self.owner)")
     }
 
     @Test func anEnvelopeCarriesOneCampaignOrItsOwnersCreatorAttribute() {
         for attribute in ["https://patreon.arkavo.com/attr/campaign/value/12345678",
                           "https://patreon.arkavo.com/attr/campaign/value/0",
-                          "https://arkavo.net/attr/creator/value/\(Self.owner)"] {
+                          "https://arkavo.net/attr/creator/value/\(Self.owner)",
+                          "https://arkavo.net/attr/purchase/value/\(Self.owner)"] {
             #expect(CatalogEnvelope.isEnvelopeAttribute(attribute, owner: Self.owner), "\(attribute)")
         }
         for attribute in ["https://patreon.arkavo.com/attr/campaign/value/",
@@ -39,6 +42,12 @@ struct CatalogEnvelopeTests {
                           "https://arkavo.net/attr/creator/value/someone-else",
                           "https://arkavo.net/attr/creator/value/\(Self.owner)x",
                           "https://arkavo.net/attr/creator/value/",
+                          "https://arkavo.net/attr/purchase/value/someone-else",
+                          "https://arkavo.net/attr/purchase/value/\(Self.owner)x",
+                          "https://arkavo.net/attr/purchase/value/\(Self.owner.uppercased())",
+                          "https://arkavo.net/attr/purchase/value/",
+                          "https://arkavo.net/attr/purchases/value/\(Self.owner)",
+                          "http://arkavo.net/attr/purchase/value/\(Self.owner)",
                           "http://patreon.arkavo.com/attr/campaign/value/1"] {
             #expect(!CatalogEnvelope.isEnvelopeAttribute(attribute, owner: Self.owner), "\(attribute)")
         }
@@ -53,6 +62,14 @@ struct CatalogEnvelopeTests {
             #expect(!CatalogEnvelope.isEnvelopeAttribute(CatalogEnvelope.creatorAttribute(subject: owner), owner: owner),
                     "\(owner)")
         }
+        #expect(CatalogEnvelope.isEnvelopeAttribute(CatalogEnvelope.purchaseAttribute(subject: uuid), owner: uuid))
+        for owner in ["arkavo:\(uuid)", uuid.uppercased(), "creator-1"] {
+            #expect(!CatalogEnvelope.isEnvelopeAttribute(CatalogEnvelope.purchaseAttribute(subject: owner),
+                                                         owner: owner), "\(owner)")
+        }
+        // Another creator's purchase value can't seal this catalog.
+        #expect(!CatalogEnvelope.isEnvelopeAttribute(
+            CatalogEnvelope.purchaseAttribute(subject: "1715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), owner: uuid))
         // A campaign value doesn't depend on the owner.
         #expect(CatalogEnvelope.isEnvelopeAttribute(CatalogEnvelope.campaignAttribute(campaignID: "42"), owner: "creator-1"))
     }

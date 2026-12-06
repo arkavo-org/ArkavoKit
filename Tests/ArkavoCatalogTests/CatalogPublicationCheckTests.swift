@@ -166,6 +166,9 @@ struct CatalogPublicationCheckTests {
         let uuid = "0715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
         let creator = [["attribute": "https://arkavo.net/attr/creator/value/\(uuid)"]]
         #expect(Self.checkEnvelope(Self.envelope(attributes: creator), owner: uuid) == nil)
+        let purchase = [["attribute": "https://arkavo.net/attr/purchase/value/\(uuid)"]]
+        #expect(Self.checkEnvelope(Self.envelope(attributes: purchase), owner: uuid) == nil)
+        #expect(Self.checkEnvelope(Self.envelope(attributes: purchase), owner: "owner") == .attribute)
         #expect(Self.checkEnvelope(Self.envelope(attributes: [["attribute": "https://arkavo.net/attr/creator/value/arkavo:\(uuid)"]]),
                                    owner: "arkavo:\(uuid)") == .attribute)
         #expect(Self.checkEnvelope(Self.envelope(attributes: [["attribute": "https://patreon.arkavo.com/attr/campaign/value/a1"]]))
@@ -193,6 +196,7 @@ struct CatalogPublicationCheckTests {
             [[String: String]](),
             [["attribute": Self.campaign], ["attribute": Self.other]],
             [["attribute": Self.campaign], ["attribute": "https://arkavo.net/attr/creator/value/owner"]],
+            [["attribute": "https://arkavo.net/attr/purchase/value/someone-else"]],
             [["attribute": "https://patreon.arkavo.com/attr/tier/value/1"]],
             [["attribute": "https://arkavo.net/attr/creator/value/someone-else"]],
             [["name": Self.campaign]],
