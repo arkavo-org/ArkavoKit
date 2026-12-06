@@ -2,8 +2,9 @@
 """Self-test plan container checks on a signed ISO BMFF file (MOV/MP4/M4A).
 
   T14  placement: the C2PA manifest box comes right after ftyp, before moov and every
-       mdat, and every sample (from stco/co64, stsc, stsz) lies inside an mdat; the signed
-       file decodes cleanly with strictly increasing packet DTS
+       mdat, and every chunk (from stco/co64, stsc, stsz) lies inside an mdat; the signed
+       file decodes cleanly with strictly increasing packet DTS. A chunk's samples are
+       contiguous, so a chunk inside an mdat means every one of its samples is
   T6   media tamper: a copy with one mdat byte flipped reports assertion.dataHash.mismatch
   T8   manifest removal: a copy with the manifest box turned into a same-size free box has
        no claim, decodes cleanly and has the same streams as the signed file
@@ -15,8 +16,9 @@
        manifest box in place of its own fails validation. A box of the same size, so the same
        layout, must fail on the hard binding (assertion.dataHash.mismatch)
 
-Tampered copies go under --out; the input is only read, and its SHA-256 is checked
-afterwards. Needs c2patool, ffmpeg and ffprobe. Exits 1 if any check fails, 2 on a usage
+Tampered copies go under --out, as APFS clones where the file system allows, patched in place;
+the input is only read, through a memory map, and its SHA-256 is checked afterwards. Nothing
+holds the whole file or a per-sample list in memory, so files past 4 GiB work. Needs c2patool, ffmpeg and ffprobe. Exits 1 if any check fails, 2 on a usage
 or tool error. run_conformance.py runs these after the rubrics.
 
   container_checks.py --anchors anchors.pem --out DIR [--c2pa-sign PATH] asset...
@@ -25,10 +27,12 @@ or tool error. run_conformance.py runs these after the rubrics.
 import argparse
 import hashlib
 import json
+import mmap
 import shutil
 import struct
 import subprocess
 import sys
+from array import array
 from pathlib import Path
 
 C2PA_UUID = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
@@ -89,8 +93,10 @@ def mdat_payloads(top):
     return [(b["offset"] + b["hdr"], b["offset"] + b["size"]) for b in top if b["type"] == "mdat"]
 
 
-def sample_ranges(data, stbl):
-    """(offset, size) of every sample in a track, from stco/co64, stsc and stsz"""
+def chunk_extents(data, stbl):
+    """(offset, length) of every chunk in a track that holds samples, from stco/co64, stsc and
+    stsz, and the track's sample count. Walks the stsc runs once, so a track with hundreds of
+    thousands of chunks and stsc entries costs one pass."""
     boxes = {c["type"]: c for c in children(data, stbl)}
     if "stco" in boxes:
         kind, width, fmt = "stco", 4, "I"
@@ -107,22 +113,29 @@ def sample_ranges(data, stbl):
     p = full_box_payload(data, boxes["stsc"])
     n = struct.unpack(">I", p[:4])[0]
     stsc = [struct.unpack(">III", p[4 + 12 * i:16 + 12 * i]) for i in range(n)]
+    if chunks and not stsc:
+        raise ValueError("track has chunks but an empty stsc")
     p = full_box_payload(data, boxes["stsz"])
     uniform, count = struct.unpack(">II", p[:8])
-    sizes = [uniform] * count if uniform else list(struct.unpack(f">{count}I", p[8:8 + 4 * count]))
-    ranges, s = [], 0
+    sizes = None
+    if not uniform:
+        if len(p) < 8 + 4 * count:
+            raise ValueError(f"stsz lists {count} samples but holds {(len(p) - 8) // 4}")
+        sizes = array("I", p[8:8 + 4 * count])
+        if sys.byteorder == "little":
+            sizes.byteswap()
+    extents, s, run = [], 0, 0
     for index, chunk_offset in enumerate(chunks, start=1):
-        per_chunk = [e for e in stsc if e[0] <= index][-1][1]
-        offset = chunk_offset
-        for _ in range(per_chunk):
-            if s >= len(sizes):
-                break
-            ranges.append((offset, sizes[s]))
-            offset += sizes[s]
-            s += 1
-    if s != len(sizes):
-        raise ValueError(f"chunk table describes {s} samples, stsz has {len(sizes)}")
-    return kind, ranges
+        while run + 1 < len(stsc) and stsc[run + 1][0] <= index:
+            run += 1
+        per_chunk = min(stsc[run][1], count - s)
+        if per_chunk > 0:
+            length = per_chunk * uniform if uniform else sum(sizes[s:s + per_chunk])
+            extents.append((chunk_offset, length))
+            s += per_chunk
+    if s != count:
+        raise ValueError(f"chunk table describes {s} samples, stsz has {count}")
+    return kind, extents, count
 
 
 # MARK: - T14
@@ -161,11 +174,12 @@ def _placement(data):
     tracks = []
     for trak in find(data, moovs[0], ["trak"]) if moovs else []:
         handler = full_box_payload(data, find(data, trak, ["mdia", "hdlr"])[0])[4:8].decode("latin1")
-        kind, ranges = sample_ranges(data, find(data, trak, ["mdia", "minf", "stbl"])[0])
-        outside = [r for r in ranges if not any(lo <= r[0] and r[0] + r[1] <= hi for lo, hi in mdats)]
+        kind, extents, samples = chunk_extents(data, find(data, trak, ["mdia", "minf", "stbl"])[0])
+        outside = [e for e in extents if not any(lo <= e[0] and e[0] + e[1] <= hi for lo, hi in mdats)]
         if outside:
-            problems.append(f"{handler} track: {len(outside)} of {len(ranges)} samples outside mdat, first {outside[0]}")
-        tracks.append({"handler": handler, "offsets": kind, "samples": len(ranges), "outside_mdat": len(outside)})
+            problems.append(f"{handler} track: {len(outside)} of {len(extents)} chunks outside mdat, first {outside[0]}")
+        tracks.append({"handler": handler, "offsets": kind, "chunks": len(extents), "samples": samples,
+                       "chunks_outside_mdat": len(outside)})
     report = {
         "top_level": [(b["type"], b["offset"], b["size"]) for b in top],
         "manifest_box": (manifest["offset"], manifest["size"]) if manifest else None,
@@ -176,26 +190,92 @@ def _placement(data):
 
 # MARK: - Tampered copies
 
-def tampered(data):
-    """T6: the file with one byte flipped in the middle of the first mdat payload, and its offset"""
-    lo, hi = mdat_payloads(parse_boxes(data, 0, len(data)))[0]
-    offset = (lo + hi) // 2
-    copy = bytearray(data)
-    copy[offset] ^= 0x01
-    return bytes(copy), offset
+def mapped(path):
+    """The file's bytes through a read-only memory map, so slicing reads only what it touches;
+    b"" for an empty file, which can't be mapped. Close it when done."""
+    with open(path, "rb") as f:
+        if f.seek(0, 2) == 0:
+            return b""
+        return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
 
 
-def transplanted(data, donor):
-    """T7: `data` with its manifest box replaced by `donor`'s, and whether the two boxes are the
-    same size, so that no media offset moves. ValueError when either has no manifest box."""
-    own = manifest_boxes(parse_boxes(data, 0, len(data)), data)
-    theirs = manifest_boxes(parse_boxes(donor, 0, len(donor)), donor)
+def close_mapped(data):
+    if isinstance(data, mmap.mmap):
+        data.close()
+
+
+def clone(source, destination):
+    """Copies `source` to `destination`: an APFS clone (`cp -c`) where the file system allows,
+    which costs no space until patched, otherwise a plain copy"""
+    destination.unlink(missing_ok=True)
+    if sys.platform == "darwin":
+        if subprocess.run(["cp", "-c", str(source), str(destination)], capture_output=True).returncode == 0:
+            return
+        destination.unlink(missing_ok=True)
+    shutil.copyfile(source, destination)
+
+
+def patch(path, offset, data):
+    with open(path, "r+b") as f:
+        f.seek(offset)
+        f.write(data)
+
+
+def write_tampered(source, destination):
+    """T6: a copy with one byte flipped in the middle of the first mdat payload; returns its offset"""
+    data = mapped(source)
+    try:
+        lo, hi = mdat_payloads(parse_boxes(data, 0, len(data)))[0]
+        offset = (lo + hi) // 2
+        flipped = bytes([data[offset] ^ 0x01])
+    finally:
+        close_mapped(data)
+    clone(source, destination)
+    patch(destination, offset, flipped)
+    return offset
+
+
+def manifest_box_of(path):
+    """The first top-level C2PA manifest box of `path` (offset, size, hdr), or None"""
+    data = mapped(path)
+    try:
+        boxes = manifest_boxes(parse_boxes(data, 0, len(data)), data)
+        return boxes[0] if boxes else None
+    finally:
+        close_mapped(data)
+
+
+def write_transplanted(source, donor, destination):
+    """T7: a copy of `source` with its manifest box replaced by `donor`'s; returns whether the two
+    boxes are the same size, so that no media offset moves. ValueError when either has no
+    manifest box."""
+    own, theirs = manifest_box_of(source), manifest_box_of(donor)
     if not own or not theirs:
         raise ValueError("the donor has no C2PA manifest box" if own else "the file has no C2PA manifest box")
-    own, theirs = own[0], theirs[0]
-    box = donor[theirs["offset"]:theirs["offset"] + theirs["size"]]
-    copy = data[:own["offset"]] + box + data[own["offset"] + own["size"]:]
-    return bytes(copy), theirs["size"] == own["size"]
+    with open(donor, "rb") as f:
+        f.seek(theirs["offset"])
+        box = f.read(theirs["size"])
+    if theirs["size"] == own["size"]:
+        clone(source, destination)
+        patch(destination, own["offset"], box)
+        return True
+    with open(source, "rb") as src, open(destination, "wb") as out:
+        copy_range(src, out, 0, own["offset"])
+        out.write(box)
+        end = src.seek(0, 2)
+        copy_range(src, out, own["offset"] + own["size"], end)
+    return False
+
+
+def copy_range(src, out, start, end, block=1 << 24):
+    src.seek(start)
+    remaining = end - start
+    while remaining > 0:
+        chunk = src.read(min(block, remaining))
+        if not chunk:
+            raise ValueError(f"file ended {remaining} bytes early")
+        out.write(chunk)
+        remaining -= len(chunk)
 
 
 def t7_refused(codes, err, aligned):
@@ -235,12 +315,11 @@ def has_manifest_box(path):
     return False
 
 
-def manifest_removed(data):
-    """T8: the file with its manifest box renamed to a same-size free box, so no media offset moves"""
-    manifest = manifest_boxes(parse_boxes(data, 0, len(data)), data)[0]
-    copy = bytearray(data)
-    copy[manifest["offset"] + 4:manifest["offset"] + 8] = b"free"
-    return bytes(copy)
+def write_manifest_removed(source, destination):
+    """T8: a copy with its manifest box renamed to a same-size free box, so no media offset moves"""
+    manifest = manifest_box_of(source)
+    clone(source, destination)
+    patch(destination, manifest["offset"] + 4, b"free")
 
 
 # MARK: - Tools
@@ -350,26 +429,28 @@ def check(asset, anchors, out_dir, c2pa_sign=None, unsigned=None, donor=None):
     result."""
     out_dir.mkdir(parents=True, exist_ok=True)
     before = sha256(asset)
-    data = asset.read_bytes()
-    result = {"asset": str(asset), "sha256": before, "size": len(data)}
-
-    report, problems = placement(data)
+    data = mapped(asset)
+    try:
+        result = {"asset": str(asset), "sha256": before, "size": len(data)}
+        report, problems = placement(data)
+        has_manifest = report["top_level"] is not None and bool(manifest_boxes(parse_boxes(data, 0, len(data)), data))
+    finally:
+        close_mapped(data)
     problems += decode_errors(asset)
     result["T14"] = {**report, "problems": problems, "pass": not problems}
-    if report["top_level"] is None or not manifest_boxes(parse_boxes(data, 0, len(data)), data):
+    if not has_manifest:
         result["pass"] = False
         result["note"] = "T6/T8/T9 need a parseable file with a manifest box"
         return result
 
-    copy, offset = tampered(data)
     t6_path = out_dir / f"t6-tampered{asset.suffix}"
-    t6_path.write_bytes(copy)
+    offset = write_tampered(asset, t6_path)
     codes, err = c2pa_codes(t6_path, anchors, out_dir / "t6-c2patool.txt")
     result["T6"] = {"flipped_offset": offset, "codes": codes, "stderr": err[:300],
                     "pass": codes is not None and "assertion.dataHash.mismatch" in codes["failure"]}
 
     t8_path = out_dir / f"t8-manifest-removed{asset.suffix}"
-    t8_path.write_bytes(manifest_removed(data))
+    write_manifest_removed(asset, t8_path)
     codes, err = c2pa_codes(t8_path, anchors, out_dir / "t8-c2patool.txt")
     no_claim = codes is None and "no claim found" in err.lower()
     errors = decode_errors(t8_path)
@@ -404,14 +485,13 @@ def check(asset, anchors, out_dir, c2pa_sign=None, unsigned=None, donor=None):
                          "pass": same_streams and not differences and not errors}
 
     if donor:
+        t7_path = out_dir / f"t7-transplanted{asset.suffix}"
         try:
-            copy, aligned = transplanted(data, donor.read_bytes())
-        except (ValueError, OSError) as exc:
+            aligned = write_transplanted(asset, donor, t7_path)
+        except (ValueError, OSError, struct.error) as exc:
             result["T7"] = {"donor": str(donor), "aligned": None, "codes": None,
                             "stderr": f"donor unusable: {exc}", "pass": False}
         else:
-            t7_path = out_dir / f"t7-transplanted{asset.suffix}"
-            t7_path.write_bytes(copy)
             codes, err = c2pa_codes(t7_path, anchors, out_dir / "t7-c2patool.txt")
             result["T7"] = {"donor": str(donor), "aligned": aligned, "codes": codes, "stderr": err[:300],
                             "pass": t7_refused(codes, err, aligned)}

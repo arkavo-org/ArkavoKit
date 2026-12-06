@@ -11,7 +11,7 @@ scripts/c2pa-conformance/run.sh signed.mov \
 
 - **Rubrics:** it produces crJSON with `c2patool --crjson` (or with `c2pa-verify` when `--c2pa-verify PATH` is given, optionally with `--verify-server URL` and `--validation-time RFC3339`), then runs two rubrics: the program rubric for `--spec`, `asset-rubric-conformance0.2-spec<spec>.yml`, and `asset-rubric-integrity.yml`.
 - **Timestamp trust:** with `--tsa-anchors`, it also requires `timeStamp.trusted`. The integrity rubric doesn't catch an informational `timeStamp.untrusted`. `default` means the C2PA TSA trust list at the pinned commit.
-- **Trust anchors:** c2patool 0.27 checks the signer and the timestamp against one anchor set, so the two PEM files are joined.
+- **Trust anchors:** the two PEM files are joined and passed as c2patool's trust anchors. c2patool 0.27 checks the signer and the timestamp against that one set. c2patool 0.29 uses it for the signer only and takes TSA anchors as their own trust kind. With `--tsa-anchors`, the runner therefore also writes `c2patool-settings.json` under `--out`, listing them with `trust_kind: "tsa"`, and sets `C2PATOOL_SETTINGS` for every c2patool call. A `C2PATOOL_SETTINGS` you set yourself is left alone.
 - **Waivers:** `--waive RULE_ID` turns a documented exception into a listed waiver instead of a failure. An example is `validation:trusted_success`, while the signer still chains to a private CA. Waived failures are always printed.
 - **Container checks:** on a MOV, MP4 or M4A, it then runs the self-test plan's container checks from `container_checks.py`. Pass `--no-container-checks` to skip them.
 - **Output:** raw outputs and `summary.json` go to `<asset>.conformance/`, or to `--out`. You can also pass a crJSON file instead of an asset; the container checks need the asset, so they don't run then.
@@ -21,7 +21,7 @@ scripts/c2pa-conformance/run.sh signed.mov \
 
 | Test | What it checks |
 |---|---|
-| T14, placement | The manifest box is the box right after `ftyp`, before `moov` and every `mdat`, with purpose `manifest`. Every sample, from `stco`/`co64`, `stsc` and `stsz`, lies inside an `mdat`. ffmpeg decodes the file cleanly, and ffprobe shows packet DTS strictly increasing in each stream. |
+| T14, placement | The manifest box is the box right after `ftyp`, before `moov` and every `mdat`, with purpose `manifest`. Every chunk, from `stco`/`co64`, `stsc` and `stsz`, lies inside an `mdat`; a chunk's samples are contiguous, so this covers every sample. The file is read through a memory map and the tampered copies are APFS clones patched in place, so files over 4 GiB fit in memory. ffmpeg decodes the file cleanly, and ffprobe shows packet DTS strictly increasing in each stream. |
 | T6, media tamper | A copy with one byte flipped in the middle of the first `mdat` reports `assertion.dataHash.mismatch`. |
 | T8, manifest removal | A copy whose manifest box is renamed to a same-size `free` box, so no offset moves, has no claim, decodes cleanly and has the same streams as the signed file. |
 | T9, re-sign | With `--c2pa-sign PATH`: `c2pa-sign` refuses the signed file because it already has a manifest, before any request (the server given is one that refuses connections), and writes no output. |
