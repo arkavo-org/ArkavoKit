@@ -14,9 +14,13 @@ exits 0 even when rules fail. This runner:
   6. exits 1 on any failed rule, evaluator error, malformed or empty output, rule that
      did not execute, or failed container check; 2 on usage or tool errors.
 
-Trust: c2patool 0.27.x (c2pa-rs 0.90) checks both the signing credential and the timestamp
-against one anchor set, so --trust-anchors and --tsa-anchors are concatenated and passed with
-`trust --trust_anchors`. Without either, signer and timestamp trust are reported untrusted.
+Trust: --trust-anchors and --tsa-anchors are concatenated and passed with `trust --trust_anchors`.
+c2patool 0.27.x (c2pa-rs 0.90) checks both the signing credential and the timestamp against that
+one set. c2patool 0.29 (c2pa-rs 0.92) splits anchors by kind and uses that set for the signer only,
+so with --tsa-anchors the runner also writes a c2patool settings file listing them with
+`trust_kind: "tsa"` and points C2PATOOL_SETTINGS at it, for every c2patool call including the
+container checks. A C2PATOOL_SETTINGS already set is left alone. Without either option, signer and
+timestamp trust are reported untrusted.
 
 A documented exception (e.g. the signer-trust failure before a C2PA certificate is issued)
 must be waived explicitly with --waive RULE_ID; waived failures are listed, never hidden.
@@ -24,6 +28,8 @@ must be waived explicitly with --waive RULE_ID; waived failures are listed, neve
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -67,6 +73,44 @@ def expected_traits(rubric_path):
                 name = true_text[9:] if true_text.startswith("Contains ") else true_text
         traits.append(name.split(":", 1)[1] if ":" in name else name)
     return traits
+
+
+# c2patool from this version on takes TSA anchors as their own trust kind
+TSA_TRUST_KIND_VERSION = (0, 29)
+
+
+def c2patool_version():
+    """c2patool's (major, minor, patch), or None when it doesn't say"""
+    try:
+        proc = subprocess.run(["c2patool", "--version"], capture_output=True, text=True)
+    except OSError:
+        return None
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", proc.stdout)
+    return tuple(int(x) for x in match.groups()) if match else None
+
+
+def tsa_settings(tsa_pem, out_dir):
+    """A c2patool settings file that trusts `tsa_pem` for timestamps (trust_kind "tsa"); returns its path"""
+    settings = {
+        "trust": {"anchors": [{"trust_anchors": Path(tsa_pem).read_text(), "trust_kind": "tsa"}]},
+        "verify": {"verify_trust": True, "verify_timestamp_trust": True},
+    }
+    path = out_dir / "c2patool-settings.json"
+    path.write_text(json.dumps(settings, indent=1))
+    return path
+
+
+def use_tsa_settings(tsa_pem, out_dir, version, environ=os.environ):
+    """Points C2PATOOL_SETTINGS at a TSA settings file when c2patool needs one. Returns a line
+    saying what was done, for the report."""
+    if not tsa_pem:
+        return None
+    if version is not None and version[:2] < TSA_TRUST_KIND_VERSION:
+        return f"c2patool {'.'.join(map(str, version))}: TSA anchors go with the signer anchors"
+    if environ.get("C2PATOOL_SETTINGS"):
+        return f"C2PATOOL_SETTINGS already set ({environ['C2PATOOL_SETTINGS']}); not replaced"
+    environ["C2PATOOL_SETTINGS"] = str(tsa_settings(tsa_pem, out_dir))
+    return f"TSA anchors as trust_kind \"tsa\" in {environ['C2PATOOL_SETTINGS']}"
 
 
 def make_crjson(asset, anchors, out_dir):
@@ -296,6 +340,10 @@ def main():
         if pems:
             anchors = out_dir / "trust-anchors.pem"
             anchors.write_text("".join(Path(p).read_text().rstrip("\n") + "\n" for p in pems))
+        # c2patool also runs the container checks, so this applies with --c2pa-verify too
+        tsa_note = use_tsa_settings(args.tsa_anchors, out_dir, c2patool_version())
+        if tsa_note:
+            print(f"trust:      {tsa_note}")
         if args.c2pa_verify:
             crjson_path, data = make_crjson_with_harness(
                 args.c2pa_verify,

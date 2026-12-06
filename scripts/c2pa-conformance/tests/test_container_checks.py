@@ -2,8 +2,10 @@
 
   python3 -m unittest discover -s scripts/c2pa-conformance/tests
 """
+import shutil
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -50,6 +52,21 @@ def sample_offsets(mdat_payload_start):
     return offsets
 
 
+def moov_chunked(chunk_offsets, stsc_runs, uniform=0):
+    """One sound track with the given chunk offsets and stsc runs (first_chunk, samples, desc);
+    sample sizes are SAMPLE_SIZES, or `uniform` for every sample"""
+    offsets = full_box("stco", struct.pack(">I", len(chunk_offsets))
+                       + b"".join(struct.pack(">I", o) for o in chunk_offsets))
+    stsc = full_box("stsc", struct.pack(">I", len(stsc_runs)) + b"".join(struct.pack(">III", *r) for r in stsc_runs))
+    if uniform:
+        stsz = full_box("stsz", struct.pack(">II", uniform, len(SAMPLE_SIZES)))
+    else:
+        stsz = full_box("stsz", struct.pack(">II", 0, len(SAMPLE_SIZES))
+                        + b"".join(struct.pack(">I", s) for s in SAMPLE_SIZES))
+    hdlr = full_box("hdlr", b"\0\0\0\0" + b"soun" + b"\0" * 12 + b"\0")
+    return box("moov", box("trak", box("mdia", hdlr + box("minf", box("stbl", offsets + stsc + stsz)))))
+
+
 FTYP = box("ftyp", b"qt  \0\0\0\0qt  ")
 MDAT = box("mdat", bytes(range(sum(SAMPLE_SIZES))))
 
@@ -65,7 +82,8 @@ class PlacementTests(unittest.TestCase):
         report, problems = cc.placement(signed_layout())
         self.assertEqual(problems, [])
         self.assertEqual([t for t, _, _ in report["top_level"]], ["ftyp", "uuid", "mdat", "moov"])
-        self.assertEqual(report["tracks"], [{"handler": "soun", "offsets": "stco", "samples": 4, "outside_mdat": 0}])
+        self.assertEqual(report["tracks"], [{"handler": "soun", "offsets": "stco", "chunks": 4, "samples": 4,
+                                             "chunks_outside_mdat": 0}])
 
     def test_64_bit_chunk_offsets_are_read(self):
         report, problems = cc.placement(signed_layout(wide=True))
@@ -86,7 +104,7 @@ class PlacementTests(unittest.TestCase):
         offsets[2] = 0xFFFF0000
         data = data[:-len(moov(offsets))] + moov(offsets)
         _, problems = cc.placement(data)
-        self.assertEqual(problems, ["soun track: 1 of 4 samples outside mdat, first (4294901760, 30)"])
+        self.assertEqual(problems, ["soun track: 1 of 4 chunks outside mdat, first (4294901760, 30)"])
 
     def test_two_manifest_boxes_fail(self):
         head = FTYP + manifest_box() + manifest_box()
@@ -105,8 +123,6 @@ class PlacementTests(unittest.TestCase):
         _, problems = cc.placement(signed_layout() + b"\0\0\0")
         self.assertEqual(len(problems), 1)
         self.assertIn("truncated box header", problems[0])
-
-
     def test_a_track_without_a_sample_size_table_is_a_problem_not_a_crash(self):
         data = signed_layout()
         stsz = data.index(b"stsz") - 4
@@ -118,6 +134,48 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("stsz", problems[0])
         self.assertGreater(size, 8)
+
+    def test_chunks_of_several_samples_are_checked_as_one_extent(self):
+        # Two chunks of two samples each: stsc runs (1, 2, 1)
+        head = FTYP + manifest_box()
+        start = len(head) + 8
+        data = head + MDAT + moov_chunked([start, start + 30], [(1, 2, 1)])
+        report, problems = cc.placement(data)
+        self.assertEqual(problems, [])
+        self.assertEqual(report["tracks"][0]["chunks"], 2)
+        self.assertEqual(report["tracks"][0]["samples"], 4)
+
+    def test_a_chunk_that_runs_past_the_mdat_fails(self):
+        head = FTYP + manifest_box()
+        start = len(head) + 8
+        # The second chunk starts one byte late, so its last sample ends past the mdat
+        data = head + MDAT + moov_chunked([start, start + 31], [(1, 2, 1)])
+        _, problems = cc.placement(data)
+        self.assertEqual(problems, [f"soun track: 1 of 2 chunks outside mdat, first ({start + 31}, 70)"])
+
+    def test_stsc_runs_change_the_samples_per_chunk(self):
+        head = FTYP + manifest_box()
+        start = len(head) + 8
+        # Chunk 1 holds one sample; from chunk 2 on, each holds three
+        data = head + MDAT + moov_chunked([start, start + 10], [(1, 1, 1), (2, 3, 1)])
+        report, problems = cc.placement(data)
+        self.assertEqual(problems, [])
+        self.assertEqual(report["tracks"][0]["chunks"], 2)
+
+    def test_a_chunk_table_that_describes_too_few_samples_fails(self):
+        head = FTYP + manifest_box()
+        start = len(head) + 8
+        data = head + MDAT + moov_chunked([start], [(1, 2, 1)])
+        _, problems = cc.placement(data)
+        self.assertEqual(problems, ["malformed: chunk table describes 2 samples, stsz has 4"])
+
+    def test_a_uniform_sample_size_needs_no_size_table(self):
+        head = FTYP + manifest_box()
+        start = len(head) + 8
+        data = head + MDAT + moov_chunked([start, start + 50], [(1, 2, 1)], uniform=25)
+        report, problems = cc.placement(data)
+        self.assertEqual(problems, [])
+        self.assertEqual(report["tracks"][0]["samples"], 4)
 
 
 class ProbeOutputTests(unittest.TestCase):
@@ -143,29 +201,46 @@ class ProbeOutputTests(unittest.TestCase):
         self.assertIn("Invalid data", error)
 
 
-class TransplantTests(unittest.TestCase):
+class FileTestCase(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def write(self, data, name="in.mov"):
+        path = self.dir / name
+        path.write_bytes(data)
+        return path
+
+
+class TransplantTests(FileTestCase):
     def test_a_same_size_donor_box_is_swapped_in_place(self):
         data = signed_layout()
         donor = FTYP + manifest_box(b"other manifest store") + MDAT + moov(sample_offsets(0))
         self.assertEqual(len(manifest_box(b"other manifest store")), len(manifest_box()))
-        copy, aligned = cc.transplanted(data, donor)
+        out = self.dir / "t7.mov"
+        aligned = cc.write_transplanted(self.write(data), self.write(donor, "donor.mov"), out)
+        copy = out.read_bytes()
         self.assertTrue(aligned)
         self.assertEqual(len(copy), len(data))
         start = len(FTYP)
         self.assertEqual(copy[start:start + len(manifest_box())], manifest_box(b"other manifest store"))
         self.assertEqual(copy[start + len(manifest_box()):], data[start + len(manifest_box()):])
+        self.assertEqual(copy[:start], data[:start])
 
     def test_a_different_size_donor_box_shifts_the_media(self):
         data = signed_layout()
         bigger = manifest_box(b"a longer manifest store than ours")
-        copy, aligned = cc.transplanted(data, FTYP + bigger + MDAT)
+        out = self.dir / "t7.mov"
+        aligned = cc.write_transplanted(self.write(data), self.write(FTYP + bigger + MDAT, "donor.mov"), out)
+        copy = out.read_bytes()
         self.assertFalse(aligned)
-        self.assertEqual(len(copy), len(data) - len(manifest_box()) + len(bigger))
-
+        start = len(FTYP)
+        self.assertEqual(copy, data[:start] + bigger + data[start + len(manifest_box()):])
 
     def test_a_donor_without_a_manifest_box_is_a_value_error(self):
         with self.assertRaises(ValueError):
-            cc.transplanted(signed_layout(), FTYP + MDAT)
+            cc.write_transplanted(self.write(signed_layout()), self.write(FTYP + MDAT, "donor.mov"),
+                                  self.dir / "t7.mov")
 
     def test_a_same_size_transplant_must_fail_on_the_hard_binding(self):
         self.assertTrue(cc.t7_refused({"failure": ["assertion.dataHash.mismatch"]}, "", aligned=True))
@@ -179,15 +254,7 @@ class TransplantTests(unittest.TestCase):
         self.assertFalse(cc.t7_refused(None, "error: unexpected argument '--crjson' found", aligned=False))
 
 
-class ManifestInFileTests(unittest.TestCase):
-    def write(self, data):
-        import tempfile
-        f = tempfile.NamedTemporaryFile(suffix=".mov", delete=False)
-        f.write(data)
-        f.close()
-        self.addCleanup(Path(f.name).unlink)
-        return Path(f.name)
-
+class ManifestInFileTests(FileTestCase):
     def test_a_signed_file_has_a_manifest_box(self):
         self.assertTrue(cc.has_manifest_box(self.write(signed_layout())))
 
@@ -219,21 +286,40 @@ class Framemd5Tests(unittest.TestCase):
                          ["signed has 2 packets, unsigned 1"])
 
 
-class TamperCopyTests(unittest.TestCase):
+class TamperCopyTests(FileTestCase):
     def test_tampering_flips_one_byte_inside_the_first_mdat_payload(self):
         data = signed_layout()
-        tampered, offset = cc.tampered(data)
+        source = self.write(data)
+        out = self.dir / "t6.mov"
+        offset = cc.write_tampered(source, out)
+        tampered = out.read_bytes()
         mdat_start = len(FTYP) + len(manifest_box()) + 8
         self.assertTrue(mdat_start <= offset < mdat_start + len(MDAT) - 8)
         self.assertEqual([i for i in range(len(data)) if data[i] != tampered[i]], [offset])
+        self.assertEqual(source.read_bytes(), data)
 
     def test_removal_turns_the_manifest_box_into_a_same_size_free_box(self):
         data = signed_layout()
-        removed = cc.manifest_removed(data)
+        source = self.write(data)
+        out = self.dir / "t8.mov"
+        cc.write_manifest_removed(source, out)
+        removed = out.read_bytes()
         self.assertEqual(len(removed), len(data))
         start = len(FTYP)
         self.assertEqual(removed[start + 4:start + 8], b"free")
         self.assertEqual([i for i in range(len(data)) if data[i] != removed[i]], list(range(start + 4, start + 8)))
+        self.assertEqual(source.read_bytes(), data)
+
+    def test_placement_reads_a_memory_mapped_file(self):
+        data = cc.mapped(self.write(signed_layout()))
+        try:
+            _, problems = cc.placement(data)
+        finally:
+            cc.close_mapped(data)
+        self.assertEqual(problems, [])
+
+    def test_an_empty_file_maps_to_no_bytes(self):
+        self.assertEqual(cc.mapped(self.write(b"")), b"")
 
 
 if __name__ == "__main__":
