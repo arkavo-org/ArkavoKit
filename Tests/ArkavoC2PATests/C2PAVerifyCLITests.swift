@@ -36,6 +36,22 @@ final class C2PAVerifyCLITests: XCTestCase {
         XCTAssertEqual(options.out?.path, "/tmp/result.crjson.json")
     }
 
+    func testRFC3339OffsetsGiveTheSameInstant() throws {
+        let utc = try XCTUnwrap(C2PAVerifier.parseRFC3339("2026-10-25T17:30:00Z"))
+        for sameInstant in [
+            "2026-10-25T23:00:00+05:30",
+            "2026-10-25T13:30:00-04:00",
+            "2026-10-26T12:30:00+19:00",  // beyond TimeZone(secondsFromGMT:)'s ±18 h
+            "2026-10-24T17:31:00-23:59",
+            "2026-10-25T17:30:00.000+00:00",
+        ] {
+            XCTAssertEqual(C2PAVerifier.parseRFC3339(sameInstant), utc, sameInstant)
+        }
+        XCTAssertEqual(
+            C2PAVerifier.parseRFC3339("2026-10-25T17:30:00.250Z")?.timeIntervalSince(utc) ?? 0, 0.25, accuracy: 1e-6
+        )
+    }
+
     func testRFC3339ValidationAcceptsValidAndRejectsInvalidTimestamps() {
         for valid in [
             "2026-10-25T17:30:00Z",

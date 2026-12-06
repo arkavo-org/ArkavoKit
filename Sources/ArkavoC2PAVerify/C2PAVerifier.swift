@@ -149,8 +149,10 @@ public struct C2PAVerifier: Sendable {
             return nil
         }
 
+        // Read the fields as UTC, then take the offset off arithmetically: TimeZone(secondsFromGMT:)
+        // refuses offsets beyond ±18 hours, which RFC 3339 allows up to ±23:59.
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: offsetSeconds) ?? TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = TimeZone(identifier: "UTC")!
         var components = DateComponents()
         components.year = year
         components.month = month
@@ -160,7 +162,7 @@ public struct C2PAVerifier: Sendable {
         components.second = min(second, 59)
         guard let base = calendar.date(from: components) else { return nil }
         let extra = (second == 60 ? 1.0 : 0.0) + fractionalSeconds
-        return base.addingTimeInterval(extra)
+        return base.addingTimeInterval(extra - Double(offsetSeconds))
     }
 
     // MARK: - Local inspection
