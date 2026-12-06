@@ -104,6 +104,156 @@ public struct C2PASignerIdentity: Codable, Equatable, Sendable {
     }
 }
 
+extension C2PASignerIdentity {
+    /// The common name (CN) in `subject`, for display; keep `subject` for the full name.
+    ///
+    /// arks reports names in RFC 4514 order, last RDN first, so the CN is often not the leading component:
+    /// `L=Columbia,ST=Maryland,C=US,O=Arkavo,CN=Arkavo C2PA Signer` gives `Arkavo C2PA Signer`. Nil when the name has
+    /// no CN, more than one, an empty one, or doesn't parse, and when the CN holds a control or bidirectional formatting
+    /// character, which could make it display as something it isn't.
+    public var commonName: String? { subject.flatMap(DistinguishedName.commonName(in:)) }
+
+    /// The common name (CN) in `issuer`, by the same rules as `commonName`.
+    public var issuerCommonName: String? { issuer.flatMap(DistinguishedName.commonName(in:)) }
+}
+
+/// A small RFC 4514 reader: just enough to find the CN in a certificate name. The name comes from a certificate, so
+/// anything it doesn't understand gives nil rather than a guess.
+enum DistinguishedName {
+    struct Attribute: Equatable {
+        let type: String
+        /// Nil for a value in the `#` hex form (BER), which is kept opaque
+        let value: String?
+    }
+
+    static func commonName(in name: String) -> String? {
+        guard let rdns = parse(name) else { return nil }
+        let names = rdns.joined().filter { isCommonNameType($0.type) }
+        guard names.count == 1, let value = names.first?.value, !value.isEmpty,
+              !value.unicodeScalars.contains(where: isUnsafeForDisplay) else { return nil }
+        return value
+    }
+
+    /// The RDNs of `name`, each a list of its attributes (more than one for a multi-valued RDN, `CN=A+UID=1`). RDNs are
+    /// separated by `,`, attributes by `+`; spaces before an attribute type are skipped, as in `CN=A, O=B`. A value may
+    /// escape a special character as `\,` or a byte as `\2C`, and unescaped spaces around it are dropped. A value in the
+    /// `#` hex form, as RFC 4514 writes an attribute with no short name (`2.5.4.97=#0C03414243`), is skipped and kept
+    /// opaque. Nil for an empty name, a type that isn't a descriptor or OID, a stray `"`, `;`, `<` or `>`, a dangling
+    /// escape, odd or non-hex digits after `#`, or bytes that aren't UTF-8.
+    static func parse(_ name: String) -> [[Attribute]]? {
+        let bytes = Array(name.utf8)
+        guard !bytes.isEmpty else { return nil }
+        var rdns: [[Attribute]] = []
+        var rdn: [Attribute] = []
+        var i = 0
+        while true {
+            while i < bytes.count, bytes[i] == UInt8(ascii: " ") { i += 1 }
+            let typeStart = i
+            while i < bytes.count, bytes[i] != UInt8(ascii: "=") {
+                guard isTypeByte(bytes[i]) else { return nil }
+                i += 1
+            }
+            guard i < bytes.count, i > typeStart else { return nil }
+            let type = String(decoding: bytes[typeStart..<i], as: UTF8.self)
+            i += 1
+            while i < bytes.count, bytes[i] == UInt8(ascii: " ") { i += 1 }
+            if i < bytes.count, bytes[i] == UInt8(ascii: "#") {
+                i += 1
+                let hexStart = i
+                while i < bytes.count, hexValue(bytes[i]) != nil { i += 1 }
+                let digits = i - hexStart
+                guard digits > 0, digits % 2 == 0,
+                      i == bytes.count || bytes[i] == UInt8(ascii: ",") || bytes[i] == UInt8(ascii: "+") else {
+                    return nil
+                }
+                rdn.append(Attribute(type: type, value: nil))
+                guard i < bytes.count else { break }
+                if bytes[i] == UInt8(ascii: ",") {
+                    rdns.append(rdn)
+                    rdn = []
+                }
+                i += 1
+                continue
+            }
+
+            var value: [UInt8] = []
+            var trailingSpaces = 0
+            while i < bytes.count, bytes[i] != UInt8(ascii: ","), bytes[i] != UInt8(ascii: "+") {
+                let byte = bytes[i]
+                if byte == UInt8(ascii: "\\") {
+                    guard i + 1 < bytes.count else { return nil }
+                    if let high = hexValue(bytes[i + 1]) {
+                        guard i + 2 < bytes.count, let low = hexValue(bytes[i + 2]) else { return nil }
+                        value.append(high << 4 | low)
+                        i += 3
+                    } else if escapable.contains(bytes[i + 1]) {
+                        value.append(bytes[i + 1])
+                        i += 2
+                    } else {
+                        return nil
+                    }
+                    trailingSpaces = 0
+                    continue
+                }
+                guard !mustEscape.contains(byte) else { return nil }
+                value.append(byte)
+                trailingSpaces = byte == UInt8(ascii: " ") ? trailingSpaces + 1 : 0
+                i += 1
+            }
+            value.removeLast(trailingSpaces)
+            guard let text = String(validating: value, as: UTF8.self) else { return nil }
+            rdn.append(Attribute(type: type, value: text))
+
+            guard i < bytes.count else { break }
+            if bytes[i] == UInt8(ascii: ",") {
+                rdns.append(rdn)
+                rdn = []
+            }
+            i += 1
+        }
+        rdns.append(rdn)
+        return rdns
+    }
+
+    private static func isCommonNameType(_ type: String) -> Bool {
+        let lowered = type.lowercased()
+        return lowered == "cn" || lowered == "commonname" || lowered == "2.5.4.3" || lowered == "oid.2.5.4.3"
+    }
+
+    /// A descriptor (`CN`) or dotted OID (`2.5.4.3`)
+    private static func isTypeByte(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+            || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+            || byte == UInt8(ascii: "-") || byte == UInt8(ascii: ".")
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): byte - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): byte - UInt8(ascii: "A") + 10
+        default: nil
+        }
+    }
+
+    /// What may follow `\` besides two hex digits
+    private static let escapable: Set<UInt8> = Set([" ", "\"", "#", "+", ",", ";", "<", "=", ">", "\\"].map {
+        UInt8(ascii: $0)
+    })
+    /// What RFC 4514 requires escaped inside a value (`,` and `+` end it)
+    private static let mustEscape: Set<UInt8> = Set(["\"", ";", "<", ">"].map { UInt8(ascii: $0) })
+
+    /// Control characters, line and paragraph separators, and the bidirectional marks and overrides that can reorder
+    /// how text displays
+    private static func isUnsafeForDisplay(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.generalCategory == .control { return true }
+        switch scalar.value {
+        case 0x061C, 0x200E, 0x200F, 0x2028...0x202E, 0x2066...0x2069: return true
+        default: return false
+        }
+    }
+}
+
 /// Validation status of a manifest's parent ingredient. Only `.valid` lets the overall
 /// verdict be `.valid`.
 public enum C2PAParentIngredientStatus: String, Codable, Equatable, Sendable {

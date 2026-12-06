@@ -240,9 +240,15 @@ public struct C2PAVerifier: Sendable {
 
     /// Verifies a manifest store against caller-computed collection hashes (for ZIP or
     /// protected `.tdf` packages). The verifier never parses the caller's archive.
+    ///
+    /// - Parameter zipCentralDirectoryHash: Hex digest of the ZIP central directory, for a
+    ///   manifest whose `c2pa.hash.collection.data` binds it (`zip_central_directory_hash`).
+    ///   The server refuses a manifest that binds it when this is nil, and one that doesn't
+    ///   when it is given.
     public func verify(
         manifestStore: Data,
         collectionHashes: [C2PACollectionHashEntry],
+        zipCentralDirectoryHash: String? = nil,
         options: C2PAVerificationOptions? = nil
     ) async throws -> C2PAVerification {
         guard C2PAManifestBox.isManifestStore(manifestStore) else {
@@ -251,12 +257,16 @@ public struct C2PAVerifier: Sendable {
         guard !collectionHashes.isEmpty else {
             return Self.malformed("collection hashes must not be empty")
         }
+        guard zipCentralDirectoryHash?.isEmpty != true else {
+            return Self.malformed("zip central directory hash must not be empty")
+        }
         return try await validate(
             requestBody: ValidateRequest(
                 manifest: manifestStore.base64EncodedString(),
                 contentHash: nil,
                 exclusionRanges: nil,
                 collectionHashes: collectionHashes,
+                zipCentralDirectoryHash: zipCentralDirectoryHash,
                 options: options,
                 responseFormat: nil
             ),
@@ -269,6 +279,7 @@ public struct C2PAVerifier: Sendable {
     public func verify(
         manifestStore: Data,
         collectionHashes: [String: String],
+        zipCentralDirectoryHash: String? = nil,
         options: C2PAVerificationOptions? = nil
     ) async throws -> C2PAVerification {
         let entries = collectionHashes.keys.sorted().map { uri in
@@ -277,6 +288,7 @@ public struct C2PAVerifier: Sendable {
         return try await verify(
             manifestStore: manifestStore,
             collectionHashes: entries,
+            zipCentralDirectoryHash: zipCentralDirectoryHash,
             options: options
         )
     }
@@ -334,6 +346,7 @@ public struct C2PAVerifier: Sendable {
     public func verifyCRJSON(
         manifestStore: Data,
         collectionHashes: [C2PACollectionHashEntry],
+        zipCentralDirectoryHash: String? = nil,
         options: C2PAVerificationOptions? = nil
     ) async throws -> Data {
         guard C2PAManifestBox.isManifestStore(manifestStore) else {
@@ -342,12 +355,16 @@ public struct C2PAVerifier: Sendable {
         guard !collectionHashes.isEmpty else {
             throw C2PAVerifierError.invalidInput("collection hashes must not be empty")
         }
+        guard zipCentralDirectoryHash?.isEmpty != true else {
+            throw C2PAVerifierError.invalidInput("zip central directory hash must not be empty")
+        }
         return try await validateCRJSON(
             requestBody: ValidateRequest(
                 manifest: manifestStore.base64EncodedString(),
                 contentHash: nil,
                 exclusionRanges: nil,
                 collectionHashes: collectionHashes,
+                zipCentralDirectoryHash: zipCentralDirectoryHash,
                 options: options,
                 responseFormat: "crjson"
             ),
@@ -728,6 +745,7 @@ public struct C2PAVerifier: Sendable {
         let contentHash: String?
         let exclusionRanges: [C2PAExclusionRange]?
         let collectionHashes: [C2PACollectionHashEntry]?
+        let zipCentralDirectoryHash: String?
         let trustAnchors: String?
         let tsaTrustAnchors: String?
         let validationTime: String?
@@ -738,6 +756,7 @@ public struct C2PAVerifier: Sendable {
             contentHash: String?,
             exclusionRanges: [C2PAExclusionRange]?,
             collectionHashes: [C2PACollectionHashEntry]?,
+            zipCentralDirectoryHash: String? = nil,
             options: C2PAVerificationOptions?,
             responseFormat: String?
         ) {
@@ -745,6 +764,7 @@ public struct C2PAVerifier: Sendable {
             self.contentHash = contentHash
             self.exclusionRanges = exclusionRanges
             self.collectionHashes = collectionHashes
+            self.zipCentralDirectoryHash = zipCentralDirectoryHash
             self.trustAnchors = options?.trustAnchorsPEM
             self.tsaTrustAnchors = options?.tsaTrustAnchorsPEM
             self.validationTime = options?.validationTime
@@ -756,6 +776,7 @@ public struct C2PAVerifier: Sendable {
             case contentHash = "content_hash"
             case exclusionRanges = "exclusion_ranges"
             case collectionHashes = "collection_hashes"
+            case zipCentralDirectoryHash = "zip_central_directory_hash"
             case trustAnchors = "trust_anchors"
             case tsaTrustAnchors = "tsa_trust_anchors"
             case validationTime = "validation_time"
