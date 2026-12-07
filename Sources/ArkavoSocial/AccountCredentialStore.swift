@@ -21,6 +21,8 @@ protocol AccountCredentialStore {
     func deleteDIDKey() throws
     /// The stored Apple user id, email and name.
     func deleteAppleAccount()
+    /// The App Attest key a registration's preflight attested.
+    func saveDeviceAttestKeyID(_ keyID: String) throws
 }
 
 /// `AccountCredentialStore` over `KeychainManager`.
@@ -32,4 +34,5 @@ struct KeychainCredentialStore: AccountCredentialStore {
     func deleteIdentityPair() { KeychainManager.deleteIdentityPair() }
     func deleteDIDKey() throws { try KeychainManager.deleteDIDKey() }
     func deleteAppleAccount() { KeychainManager.deleteAppleAccount() }
+    func saveDeviceAttestKeyID(_ keyID: String) throws { try KeychainManager.saveDeviceAttestKeyID(keyID) }
 }

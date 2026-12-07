@@ -187,6 +187,21 @@ public final class ArkavoClient: NSObject {
     /// Tells the system which passkeys identity no longer accepts.
     var credentialReporter: any PasskeyCredentialReporting = SystemPasskeyCredentialReporter()
 
+    /// App Attest for the registration preflight. A test installs a stub: none may make a real key, since
+    /// a device's App Attest key budget can't be reset.
+    var appAttester: any AppAttesting = LiveAppAttester()
+
+    /// The system passkey sheet for a registration: the request → the new passkey. A cancelled sheet
+    /// throws `ASAuthorizationError` (`.canceled`) unchanged.
+    lazy var registrationProvider: @MainActor (ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest) async throws -> PasskeyRegistration = { [unowned self] request in
+        let credential = try await self.performRegistration(request: request)
+        return PasskeyRegistration(
+            credentialID: credential.credentialID,
+            rawClientDataJSON: credential.rawClientDataJSON,
+            rawAttestationObject: credential.rawAttestationObject
+        )
+    }
+
     /// This app's passkey session (authnz-rs #108): opened by `connect`'s
     /// passkey sign-in or by a registration, renewed by `renewSession()`,
     /// ended by `endSession()`.
@@ -1867,7 +1882,7 @@ public final class ArkavoClient: NSObject {
         )
 
         print("Credential request created, calling performRegistration")
-        let credential = try await performRegistration(request: credentialRequest)
+        let credential = try await registrationProvider(credentialRequest)
         print("performRegistration succeeded, completing registration")
         return try await completeRegistration(
             credential: credential,
@@ -1930,7 +1945,7 @@ public final class ArkavoClient: NSObject {
             throw ArkavoError.invalidURL
         }
 
-        let (data, response) = try await Self.http3Data(from: url)
+        let (data, response) = try await httpData(URLRequest(url: url))
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw ArkavoError.invalidResponse
@@ -1981,7 +1996,7 @@ public final class ArkavoClient: NSObject {
     }
 
     private func completeRegistration(
-        credential: ASAuthorizationPlatformPublicKeyCredentialRegistration,
+        credential: PasskeyRegistration,
         handle: String,
         did: String
     ) async throws -> String {
@@ -2010,7 +2025,7 @@ public final class ArkavoClient: NSObject {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
 
-        let (data, response) = try await Self.http3Data(for: request)
+        let (data, response) = try await httpData(request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw ArkavoError.authenticationFailed("No HTTP response received")
@@ -2064,15 +2079,15 @@ public final class ArkavoClient: NSObject {
     // `device-check/assert`, but no client-side assertion flow calls
     // them, so for now this persist only preserves the option.
     //
-    // Like the Apple-link flow above, these calls stay on `Self.http3Data`
-    // (`identitySession`) so the session cookie set by step 1 is replayed
-    // automatically in step 3 and in the `register/:username` calls that
-    // follow.
+    // Like the Apple-link flow above, these calls go through `httpData`, whose
+    // transport is `identitySession`, so the session cookie set by step 1 is
+    // replayed automatically in step 3 and in the `register/:username` calls
+    // that follow.
 
     private func performAttestationPreflight() async throws {
         let challenge = try await fetchDeviceAttestChallenge()
 
-        let result = try await AppAttestPreflight().keyAndAttestation(challenge: challenge)
+        let result = try await AppAttestPreflight(attester: appAttester).keyAndAttestation(challenge: challenge)
 
         try await submitAttestation(
             keyID: result.keyID,
@@ -2089,7 +2104,7 @@ public final class ArkavoClient: NSObject {
         // back yet (there is no client-side assertion flow). A Keychain
         // failure is worth a log, not a lost registration.
         do {
-            try KeychainManager.saveDeviceAttestKeyID(result.keyID)
+            try credentialStore.saveDeviceAttestKeyID(result.keyID)
         } catch {
             print("Failed to persist device attest key_id (registration continues): \(error)")
         }
@@ -2097,7 +2112,7 @@ public final class ArkavoClient: NSObject {
 
     private func fetchDeviceAttestChallenge() async throws -> String {
         let url = authURL.appendingPathComponent("device-check/register-challenge")
-        let (data, response) = try await Self.http3Data(from: url)
+        let (data, response) = try await httpData(URLRequest(url: url))
 
         guard let httpResponse = response as? HTTPURLResponse,
               (200 ... 299).contains(httpResponse.statusCode)
@@ -2123,7 +2138,7 @@ public final class ArkavoClient: NSObject {
             "client_data_hash": clientDataHash.base64EncodedString(),
         ])
 
-        let (data, response) = try await Self.http3Data(for: request)
+        let (data, response) = try await httpData(request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AppAttestError.attestationRejected("register-attest: no HTTP response received")
@@ -2991,6 +3006,13 @@ struct PasskeyAssertion: Sendable, Equatable {
     let rawAuthenticatorData: Data
     let signature: Data
     let userID: Data?
+}
+
+/// The passkey a registration made, as `POST /register` sends it.
+struct PasskeyRegistration: Sendable, Equatable {
+    let credentialID: Data
+    let rawClientDataJSON: Data
+    let rawAttestationObject: Data?
 }
 
 /// identity's reply to a passkey ceremony: the auth CWT and the account's handle.
