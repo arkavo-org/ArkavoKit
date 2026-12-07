@@ -188,7 +188,8 @@ public final class ArkavoClient: NSObject {
     var credentialReporter: any PasskeyCredentialReporting = SystemPasskeyCredentialReporter()
 
     /// This app's passkey session (authnz-rs #108): opened by `connect`'s
-    /// passkey sign-in, renewed by `renewSession()`, ended by `endSession()`.
+    /// passkey sign-in or by a registration, renewed by `renewSession()`,
+    /// ended by `endSession()`.
     var passkeySessions: PasskeySessions = .shared
 
     /// identity, through the same transport as every other identity call.
@@ -1756,8 +1757,53 @@ public final class ArkavoClient: NSObject {
         }
     }
 
-    /// Register a new user with WebAuthn
+    /// Creates an account with a new passkey, and ends signed in like a passkey sign-in (#108): the
+    /// registration opens this app's passkey session and renews it once, for an ordinary passkey auth
+    /// token. No second passkey prompt.
+    ///
+    /// Once identity has created the account this succeeds, whether or not a session came of it. Without
+    /// one (`hasSession` false), ask for a passkey sign-in (`connect(account:)`) before anything that needs
+    /// a session; the registration's own token is never handed out, since the platform refuses it. The
+    /// one exception, which identity's contract rules out, is a registration token whose `sub` is no
+    /// account UUID: that throws.
+    ///
+    /// The caller stores the token and handle, as after `registerUser`.
+    public func registerAccount(handle: String, did: String) async throws -> Registration {
+        let registrationToken = try await createAccount(handle: handle, did: did)
+        return try await finishRegistration(registrationToken: registrationToken, registeredAt: passkeySessions.now())
+    }
+
+    /// Creates an account with a new passkey and returns a token for it.
+    ///
+    /// Like `registerAccount`, it opens and renews the passkey session and returns the renewed token. When
+    /// no session came of it, it returns the registration's own long-lived token, as before #108: the
+    /// platform refuses that token and nothing can renew it, so the app is signed in only in part.
+    @available(*, deprecated, message: "Use registerAccount(handle:did:): it says when a registration opened no session, so the app can ask for a passkey sign-in instead of carrying on with a token the platform refuses (#108).")
     public func registerUser(handle: String, did: String) async throws -> String {
+        let registrationToken = try await createAccount(handle: handle, did: did)
+        return await legacyRegistrationToken(registrationToken: registrationToken, registeredAt: passkeySessions.now())
+    }
+
+    /// What a registration comes to once identity has created the account: the session opened with
+    /// `registrationToken` and renewed once (#108). `registeredAt` is when `POST /register` answered.
+    func finishRegistration(registrationToken: String, registeredAt: Date) async throws -> Registration {
+        guard let sub = CWTSubject.sub(fromToken: registrationToken), let account = UUID(uuidString: sub) else {
+            throw ArkavoError.authenticationFailed("The registration token names no account")
+        }
+        let renewed = await passkeySessions.openAfterRegistration(
+            token: registrationToken, registeredAt: registeredAt, via: passkeySessionEndpoint
+        )
+        return Registration(account: account, token: renewed?.token, expiresAt: renewed?.expiresAt)
+    }
+
+    /// `registerUser`'s token: the session's first renewal, or else the registration token, as before #108.
+    func legacyRegistrationToken(registrationToken: String, registeredAt: Date) async -> String {
+        let registration = try? await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt)
+        return registration?.token ?? registrationToken
+    }
+
+    /// The App Attest preflight and the WebAuthn registration ceremony: the new account's registration token.
+    private func createAccount(handle: String, did: String) async throws -> String {
         guard !isDeletingAccount else { throw ArkavoError.invalidState }
         // identity refuses these names before it looks for a ticket, so checking them here,
         // ahead of the preflight, spends no App Attest key on a name it would refuse (#65).

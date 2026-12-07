@@ -286,15 +286,22 @@ final class PasskeySessionTests: XCTestCase {
     }
 
     /// The server has already spent the old credential, so a store that fails
-    /// leaves no session to present it again; the token is still returned.
-    func testRenewalWhoseCredentialCannotBeKeptForgetsTheSession() async throws {
-        installSession()
+    /// leaves no session to present it again: it is signed out and forgotten,
+    /// with the old record's key. The token is still returned.
+    func testRenewalWhoseCredentialCannotBeKeptSignsTheSessionOut() async throws {
+        let key = installSession()
         store.saveError = KeychainManager.KeychainError.unknown(-25308)
-        let http = ScriptedHTTP([.status(200, Self.renewed)])
+        let http = ScriptedHTTP([.status(200, Self.renewed), .status(204, "")])
 
         let renewed = try await sessions.renew(via: endpoint(http))
 
         XCTAssertEqual(renewed.token, "renewed-token")
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session/refresh", "/session/signout"])
+        XCTAssertTrue(Self.verifies(
+            Self.body(of: http.requests[1])["signature"],
+            by: key.publicKey,
+            over: PasskeySessionMessage.signout(sessionId: Self.sessionID)
+        ))
         XCTAssertNil(store.record)
     }
 
@@ -517,6 +524,287 @@ final class PasskeySessionTests: XCTestCase {
 
         XCTAssertNil(store.record)
     }
+
+    // MARK: - After registration (authnz-rs #183, ArkavoKit #108)
+
+    private static let refreshPath = "/session/refresh"
+
+    /// The pauses between retries, which move the clock instead of waiting.
+    private var pauses: [TimeInterval] = []
+
+    /// A registration's session, opened `age` seconds after `POST /register` answered.
+    private func openAfterRegistration(_ http: ScriptedHTTP, age: TimeInterval = 0) async -> RenewedSession? {
+        sessions.pause = { [unowned self] seconds in
+            pauses.append(seconds)
+            clock.now += seconds
+        }
+        return await sessions.openAfterRegistration(
+            token: Self.token, registeredAt: clock.now.addingTimeInterval(-age), via: endpoint(http)
+        )
+    }
+
+    private func freshSessions() {
+        store = InMemorySessionStore()
+        keys = SoftwareSessionKeys()
+        sessions = PasskeySessions(store: store, keys: keys, now: clock.read)
+        pauses = []
+    }
+
+    func testARegistrationOpensASessionAndReturnsItsFirstRenewal() async throws {
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertEqual(renewed, RenewedSession(
+            token: "renewed-token",
+            expiresAt: Date(timeIntervalSince1970: 1_790_003_600),
+            sessionExpiresAt: Date(timeIntervalSince1970: 1_790_086_400)
+        ))
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session", Self.refreshPath])
+        XCTAssertEqual(http.requests[0].value(forHTTPHeaderField: "X-Auth-Token"), Self.token)
+        XCTAssertEqual(Self.body(of: http.requests[1])["credential"], "1.Zmlyc3Q")
+        XCTAssertEqual(store.record?.credential, "2.c2Vjb25k")
+        XCTAssertEqual(store.record?.account, Self.sub)
+        XCTAssertTrue(pauses.isEmpty, "the renewal is sent at once")
+    }
+
+    /// The contract: no reply or a 5xx, retry with the same token, key and proof.
+    func testARegistrationsOpenIsSentAgainUnchangedAfterNoAnswerOrA5xx() async throws {
+        let outcomes: [ScriptedHTTP.Outcome] = [
+            .failure(URLError(.timedOut)), .failure(URLError(.notConnectedToInternet)),
+            .status(500, #"{"error":"server_error"}"#), .status(503, ""),
+        ]
+        for outcome in outcomes {
+            freshSessions()
+            let http = ScriptedHTTP([outcome, .status(201, Self.opened), .status(200, Self.renewed)])
+
+            let renewed = await openAfterRegistration(http)
+
+            XCTAssertEqual(renewed?.token, "renewed-token", "\(outcome)")
+            XCTAssertEqual(http.requests.map(\.url?.path), ["/session", "/session", Self.refreshPath])
+            XCTAssertEqual(http.requests[0].httpBody, http.requests[1].httpBody, "the same key and proof")
+            XCTAssertEqual(http.requests[1].value(forHTTPHeaderField: "X-Auth-Token"), Self.token)
+            XCTAssertEqual(keys.made.count, 1)
+            XCTAssertEqual(pauses, [PasskeySessions.registrationRetryDelay])
+            XCTAssertEqual(store.record?.credential, "2.c2Vjb25k")
+        }
+    }
+
+    /// 409: an earlier attempt opened it and the answer was lost. 401: the 300 s have passed, the account
+    /// is gone, or identity is older than 0.52.0. 400: a client fault. Each means a passkey sign-in.
+    func testARefusedRegistrationOpenIsNotSentAgain() async {
+        let refusals: [ScriptedHTTP.Outcome] = [
+            .status(409, #"{"error":"session_exists"}"#),
+            .status(401, #"{"error":"passkey_assertion_required"}"#),
+            .status(400, #"{"error":"invalid_public_key"}"#),
+            .status(201, "{}"),
+        ]
+        for refusal in refusals {
+            freshSessions()
+            let http = ScriptedHTTP([refusal, .status(201, Self.opened), .status(200, Self.renewed)])
+
+            let renewed = await openAfterRegistration(http)
+
+            XCTAssertNil(renewed, "\(refusal)")
+            XCTAssertEqual(http.requests.count, 1, "\(refusal)")
+            XCTAssertNil(store.record)
+        }
+    }
+
+    func testARegistrationsOpenIsSentAtMostThreeTimes() async {
+        let http = ScriptedHTTP([.status(500, ""), .status(500, ""), .status(500, ""), .status(201, Self.opened)])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.count, PasskeySessions.registrationAttempts)
+        XCTAssertNil(store.record)
+    }
+
+    /// identity accepts the registration for 300 s from its `iat`; past the margin nothing is sent again.
+    func testARegistrationsOpenIsNotSentAgainOnceTheRegistrationIsTooOld() async {
+        let http = ScriptedHTTP([.status(503, ""), .status(201, Self.opened)])
+
+        let renewed = await openAfterRegistration(http, age: PasskeySessions.registrationOpenWindow - 1)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.count, 1)
+    }
+
+    /// The contract: the first renewal, after no reply or a 500, is sent again with the same credential.
+    func testTheFirstRenewalIsSentAgainWithTheSameCredential() async throws {
+        let outcomes: [ScriptedHTTP.Outcome] = [
+            .failure(URLError(.timedOut)), .failure(URLError(.notConnectedToInternet)),
+            .status(500, #"{"error":"server_error"}"#), .status(503, ""),
+        ]
+        for outcome in outcomes {
+            freshSessions()
+            let http = ScriptedHTTP([.status(201, Self.opened), outcome, .status(200, Self.renewed)])
+
+            let renewed = await openAfterRegistration(http)
+
+            XCTAssertEqual(renewed?.token, "renewed-token", "\(outcome)")
+            XCTAssertEqual(http.requests.map(\.url?.path), ["/session", Self.refreshPath, Self.refreshPath])
+            XCTAssertEqual(Self.body(of: http.requests[1])["credential"], "1.Zmlyc3Q")
+            XCTAssertEqual(Self.body(of: http.requests[2])["credential"], "1.Zmlyc3Q")
+            XCTAssertEqual(store.record?.credential, "2.c2Vjb25k")
+        }
+    }
+
+    /// The lost answer had rotated the credential, so the retry is refused as reused: no session.
+    func testAFirstRenewalRefusedAsReusedLeavesNoSession() async {
+        let http = ScriptedHTTP([
+            .status(201, Self.opened),
+            .failure(URLError(.networkConnectionLost)),
+            .status(401, #"{"error":"session_ended","reason":"reused"}"#),
+        ])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session", Self.refreshPath, Self.refreshPath])
+        XCTAssertNil(store.record)
+    }
+
+    func testAnEndedFirstRenewalLeavesNoSession() async {
+        let http = ScriptedHTTP([
+            .status(201, Self.opened),
+            .status(401, #"{"error":"session_ended","reason":"expired"}"#),
+            .status(200, Self.renewed),
+        ])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertNil(store.record)
+    }
+
+    /// Only a lost answer is sent again: one the contract does not describe ends the session.
+    func testAnUnreadableFirstRenewalLeavesNoSession() async {
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, "{}"), .status(200, Self.renewed)])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.count, 2)
+        XCTAssertNil(store.record)
+    }
+
+    /// A session that never gave a token is signed out, so none is kept without one.
+    func testAFirstRenewalThatNeverSucceedsSignsTheSessionOut() async throws {
+        let http = ScriptedHTTP([
+            .status(201, Self.opened), .status(500, ""), .status(500, ""), .status(500, ""), .status(204, ""),
+        ])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(
+            http.requests.map(\.url?.path),
+            ["/session", Self.refreshPath, Self.refreshPath, Self.refreshPath, "/session/signout"]
+        )
+        XCTAssertNil(store.record)
+    }
+
+    /// The renewal answered, but its next credential could not be kept: the session is signed out, and the
+    /// token, with no session behind it, is not handed out.
+    func testAFirstRenewalWhoseCredentialCannotBeKeptIsNoSession() async {
+        store.saveError = KeychainManager.KeychainError.unknown(-25308)
+        store.savesBeforeError = 1
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed), .status(204, "")])
+
+        let renewed = await openAfterRegistration(http)
+
+        XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session", Self.refreshPath, "/session/signout"])
+        XCTAssertNil(store.record)
+    }
+
+    /// A registration's renewal, unlike an ordinary one, waits no longer than an open.
+    func testTheFirstRenewalWaitsNoLongerThanAnOpen() async {
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+
+        _ = await openAfterRegistration(http)
+
+        XCTAssertEqual(http.requests.map(\.timeoutInterval), [15, 15])
+    }
+
+    func testRegisterAccountReturnsTheRenewedTokenAndTheAccount() async throws {
+        let client = makeTestClient()
+        client.passkeySessions = sessions
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+        client.httpData = http.perform
+
+        let registration = try await client.finishRegistration(registrationToken: Self.token, registeredAt: clock.now)
+
+        XCTAssertEqual(registration, Registration(
+            account: try XCTUnwrap(UUID(uuidString: Self.sub)),
+            token: "renewed-token",
+            expiresAt: Date(timeIntervalSince1970: 1_790_003_600)
+        ))
+        XCTAssertTrue(registration.hasSession)
+        XCTAssertEqual(http.requests.map(\.url?.absoluteString), [
+            "https://identity.example.test/session",
+            "https://identity.example.test/session/refresh",
+        ])
+    }
+
+    /// Without a session the registration still succeeds, and hands out no token: the app signs in.
+    func testRegisterAccountWithoutASessionHandsOutNoToken() async throws {
+        let client = makeTestClient()
+        client.passkeySessions = sessions
+        let http = ScriptedHTTP([.status(401, #"{"error":"passkey_assertion_required"}"#)])
+        client.httpData = http.perform
+
+        let registration = try await client.finishRegistration(registrationToken: Self.token, registeredAt: clock.now)
+
+        XCTAssertEqual(registration.account, UUID(uuidString: Self.sub))
+        XCTAssertNil(registration.token)
+        XCTAssertNil(registration.expiresAt)
+        XCTAssertFalse(registration.hasSession)
+        XCTAssertNil(store.record)
+    }
+
+    func testARegistrationTokenWithoutAnAccountThrowsAndSendsNothing() async {
+        let client = makeTestClient()
+        client.passkeySessions = sessions
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+        client.httpData = http.perform
+
+        do {
+            _ = try await client.finishRegistration(registrationToken: TestCWT.token(sub: "not-a-uuid", cti: [1]), registeredAt: clock.now)
+            XCTFail("expected a throw")
+        } catch {}
+        XCTAssertTrue(http.requests.isEmpty)
+    }
+
+    /// The deprecated `registerUser` returns the renewed token, or without a session the registration token.
+    func testRegisterUsersTokenIsTheRenewedOneOrElseTheRegistrations() async {
+        let client = makeTestClient()
+        client.passkeySessions = sessions
+        var http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+        client.httpData = http.perform
+        let renewed = await client.legacyRegistrationToken(registrationToken: Self.token, registeredAt: clock.now)
+        XCTAssertEqual(renewed, "renewed-token")
+
+        freshSessions()
+        client.passkeySessions = sessions
+        http = ScriptedHTTP([.status(401, #"{"error":"passkey_assertion_required"}"#)])
+        client.httpData = http.perform
+        let fallback = await client.legacyRegistrationToken(registrationToken: Self.token, registeredAt: clock.now)
+        XCTAssertEqual(fallback, Self.token)
+    }
+
+    /// A sign-in's open is sent once, as before: its token is minutes old and a retry is the passkey.
+    func testASignInsOpenIsNotSentAgain() async {
+        let http = ScriptedHTTP([.status(503, ""), .status(201, Self.opened)])
+
+        let opened = await sessions.open(token: Self.token, via: endpoint(http))
+
+        XCTAssertFalse(opened)
+        XCTAssertEqual(http.requests.count, 1)
+    }
 }
 
 // MARK: - Doubles
@@ -555,11 +843,16 @@ final class SoftwareSessionKeys: SessionKeyFactory {
 final class InMemorySessionStore: PasskeySessionStore {
     var record: PasskeySessionRecord?
     var saveError: Error?
+    /// With `saveError`, how many saves still succeed before it is thrown; nil, none.
+    var savesBeforeError: Int?
 
     func load() -> PasskeySessionRecord? { record }
 
     func save(_ record: PasskeySessionRecord) throws {
-        if let saveError { throw saveError }
+        if let saveError {
+            guard let allowed = savesBeforeError, allowed > 0 else { throw saveError }
+            savesBeforeError = allowed - 1
+        }
         self.record = record
     }
 
