@@ -286,15 +286,22 @@ final class PasskeySessionTests: XCTestCase {
     }
 
     /// The server has already spent the old credential, so a store that fails
-    /// leaves no session to present it again; the token is still returned.
-    func testRenewalWhoseCredentialCannotBeKeptForgetsTheSession() async throws {
-        installSession()
+    /// leaves no session to present it again: it is signed out and forgotten,
+    /// with the old record's key. The token is still returned.
+    func testRenewalWhoseCredentialCannotBeKeptSignsTheSessionOut() async throws {
+        let key = installSession()
         store.saveError = KeychainManager.KeychainError.unknown(-25308)
-        let http = ScriptedHTTP([.status(200, Self.renewed)])
+        let http = ScriptedHTTP([.status(200, Self.renewed), .status(204, "")])
 
         let renewed = try await sessions.renew(via: endpoint(http))
 
         XCTAssertEqual(renewed.token, "renewed-token")
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session/refresh", "/session/signout"])
+        XCTAssertTrue(Self.verifies(
+            Self.body(of: http.requests[1])["signature"],
+            by: key.publicKey,
+            over: PasskeySessionMessage.signout(sessionId: Self.sessionID)
+        ))
         XCTAssertNil(store.record)
     }
 
@@ -700,15 +707,17 @@ final class PasskeySessionTests: XCTestCase {
         XCTAssertNil(store.record)
     }
 
-    /// The renewal answered, but its next credential could not be kept: the token has no session behind it.
+    /// The renewal answered, but its next credential could not be kept: the session is signed out, and the
+    /// token, with no session behind it, is not handed out.
     func testAFirstRenewalWhoseCredentialCannotBeKeptIsNoSession() async {
         store.saveError = KeychainManager.KeychainError.unknown(-25308)
         store.savesBeforeError = 1
-        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed)])
+        let http = ScriptedHTTP([.status(201, Self.opened), .status(200, Self.renewed), .status(204, "")])
 
         let renewed = await openAfterRegistration(http)
 
         XCTAssertNil(renewed)
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session", Self.refreshPath, "/session/signout"])
         XCTAssertNil(store.record)
     }
 

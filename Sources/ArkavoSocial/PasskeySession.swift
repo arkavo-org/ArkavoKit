@@ -554,9 +554,10 @@ final class PasskeySessions {
             do {
                 try store.save(record)
             } catch {
-                // The old credential is spent: keep nothing that would present it again.
-                print("PasskeySessions.renew: the next credential could not be kept: \(Self.describe(error)); session forgotten")
-                store.delete()
+                // The old credential is spent and the next is lost: no renewal can follow, so sign the
+                // session out (the signature covers only its id) and keep nothing that would present it.
+                print("PasskeySessions.renew: the next credential could not be kept: \(Self.describe(error)); signing out")
+                await signOut(record, via: endpoint)
             }
             print("PasskeySessions.renew: renewed")
             return RenewedSession(
@@ -633,6 +634,11 @@ final class PasskeySessions {
 
     private func performEnd(via endpoint: PasskeySessionEndpoint) async {
         guard let record = store.load() else { return }
+        await signOut(record, via: endpoint)
+    }
+
+    /// Signs `record`'s session out at identity, whatever it answers, and forgets any session kept here.
+    private func signOut(_ record: PasskeySessionRecord, via endpoint: PasskeySessionEndpoint) async {
         defer { store.delete() }
         guard let key = try? keys.restore(record.deviceKey),
               let signature = try? key.signature(for: Data(PasskeySessionMessage.signout(sessionId: record.sessionId).utf8))
