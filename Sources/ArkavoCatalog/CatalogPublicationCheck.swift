@@ -8,10 +8,11 @@ import OpenTDFKit
 public struct CatalogTDFManifest: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
     CustomReflectable {
     public let mimeType: String?
-    /// The policy's `uuid` when it is a non-empty string.
+    /// The Policy ID: the policy's `uuid`, lowercased, when it is UUID-shaped in either case (`CatalogField.isUUIDShaped`);
+    /// nil for any other value, as the node reads it.
     public var policyID: String? {
-        guard let id = policy["uuid"]?.string, !id.isEmpty else { return nil }
-        return id
+        guard let id = policy["uuid"]?.string, CatalogField.isUUIDShaped(id) else { return nil }
+        return id.lowercased()
     }
     public let kasURLs: Set<String>
     let kasURLBytes: Set<[UInt8]>
@@ -76,13 +77,13 @@ public struct CatalogTDFManifest: Sendable, Equatable, CustomStringConvertible, 
 public enum CatalogMetadataRefusal: Error, Sendable, Equatable {
     /// The policy has a top-level key besides `uuid` and `body`, or lacks one of them.
     case extraPolicyKeys
-    /// The policy's `uuid` is not a non-empty string.
+    /// The policy has no Policy ID: its `uuid` is not UUID-shaped (`CatalogTDFManifest.policyID`).
     case noPolicyID
     /// `payload.mimeType` is not `CatalogEntryMetadata.mimeType`.
     case notCatalogMetadata
     /// The attributes, dissemination list or KAS URLs differ from the recording's.
     case policyMismatch
-    /// The policy `uuid` is the recording's.
+    /// The Policy ID is the recording's, compared lowercased.
     case reusesRecordingPolicyID
 }
 
@@ -96,7 +97,7 @@ public enum CatalogEnvelopeRefusal: Error, Sendable, Equatable {
     /// `body.dataAttributes` is not exactly one attribute that `CatalogEnvelope.isEnvelopeAttribute` accepts for the
     /// catalog's owner.
     case attribute
-    /// The policy's `uuid` is not a non-empty string.
+    /// The policy has no Policy ID: its `uuid` is not UUID-shaped (`CatalogTDFManifest.policyID`).
     case noPolicyID
     /// `body.dissem` is not empty.
     case dissemination
@@ -111,11 +112,14 @@ public enum CatalogPublicationError: Error, Sendable, Equatable {
     case missingManifest(Int)
     /// The recording's manifest, or the manifest inside the entry's metadata TDF, is not a readable ZTDF manifest.
     case unreadableManifest(Int)
+    /// The entry's recording has no Policy ID: its policy `uuid` is not UUID-shaped (`CatalogTDFManifest.policyID`). The
+    /// license service, takedowns and the audit know an item only by its Policy ID, so such a recording is not listed.
+    case recordingPolicyID(Int)
     case metadata(Int, CatalogMetadataRefusal)
-    /// The entry's metadata policy `uuid` is also the one of the entry at `first`. The viewer unwraps all of a catalog's
-    /// metadata in one bulk rewrap, and the KAS refuses repeated policy ids (the node's check 8e).
+    /// The entry's metadata Policy ID is also the one of the entry at `first`, compared lowercased. The viewer unwraps all
+    /// of a catalog's metadata in one bulk rewrap, and the KAS refuses repeated policy ids (the node's check 8e).
     case duplicatePolicyID(Int, first: Int)
-    /// The entry's metadata policy `uuid` is the envelope's.
+    /// The entry's metadata Policy ID is the envelope's, compared lowercased.
     case reusesEnvelopePolicyID(Int)
     /// The entry's recording policy lacks the envelope's attribute, so someone who can open the entry couldn't open the
     /// catalog that lists it.
@@ -126,10 +130,10 @@ public enum CatalogPublicationError: Error, Sendable, Equatable {
 /// with a 422; it never sees the metadata TDFs, which travel inside the envelope, so this is the only check they get. The
 /// document's and the index's own rules are `CreatorCatalog.encoded()`'s.
 public enum CatalogPublicationCheck {
-    /// Checks the envelope, then every entry in order: the metadata TDF inside the entry against its recording, its
-    /// policy `uuid` against the envelope's and the entries' before it, then that its recording carries the envelope's
-    /// attribute. `envelope` is the envelope's `manifest.json` bytes; `recordings` maps each `payloadHash` to that
-    /// recording's.
+    /// Checks the envelope, then every entry in order: that its recording has a Policy ID, the metadata TDF inside the
+    /// entry against its recording, its Policy ID against the envelope's and the entries' before it, then that its
+    /// recording carries the envelope's attribute. `envelope` is the envelope's `manifest.json` bytes; `recordings` maps
+    /// each `payloadHash` to that recording's.
     public static func check(_ catalog: CreatorCatalog, envelope: Data,
                              recordings: [String: Data]) throws(CatalogPublicationError) {
         guard let envelope = CatalogTDFManifest(manifestJSON: envelope) else { throw .unreadableEnvelope }
@@ -144,12 +148,13 @@ public enum CatalogPublicationCheck {
             guard let recordingJSON = recordings[entry.payloadHash] else { throw .missingManifest(index) }
             guard let recording = CatalogTDFManifest(manifestJSON: recordingJSON),
                   let metadata = CatalogTDFManifest(ztdf: entry.metadata) else { throw .unreadableManifest(index) }
+            guard recording.policyID != nil else { throw .recordingPolicyID(index) }
             do {
                 try check(metadata: metadata, recording: recording)
             } catch {
                 throw .metadata(index, error)
             }
-            // check(metadata:recording:) passed, so the policy id is a non-empty string.
+            // check(metadata:recording:) passed, so the metadata has a Policy ID.
             guard let id = metadata.policyID else { throw .metadata(index, .noPolicyID) }
             let idBytes = Array(id.utf8)
             if let first = policyIDs[idBytes] { throw .duplicatePolicyID(index, first: first) }
@@ -180,7 +185,7 @@ public enum CatalogPublicationCheck {
 
     /// Whether `metadata` may stand for `recording`, in the node's order: the policy's keys, its `uuid`, the mime type,
     /// then the attributes (`body.dataAttributes`), dissemination list (`body.dissem`) and KAS URLs, each compared as a
-    /// set of whole JSON values. Last, the metadata's `uuid` must not be the recording's.
+    /// set of whole JSON values. Last, the metadata's Policy ID must not be the recording's, compared lowercased.
     public static func check(metadata: CatalogTDFManifest,
                              recording: CatalogTDFManifest) throws(CatalogMetadataRefusal) {
         guard Set(metadata.policy.keys) == ["uuid", "body"] else { throw .extraPolicyKeys }

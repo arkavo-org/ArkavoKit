@@ -30,7 +30,7 @@ struct CatalogPublicationCheckTests {
         return try! JSONSerialization.data(withJSONObject: manifest)
     }
 
-    static func recordingPolicy(uuid: String = "0b0e6f7c-0000-4000-8000-000000000001") -> [String: Any] {
+    static func recordingPolicy(uuid: Any = "0b0e6f7c-0000-4000-8000-000000000001") -> [String: Any] {
         ["uuid": uuid, "body": ["dataAttributes": [["attribute": campaign]], "dissem": [String]()],
          "arkavo:classification": "general"]
     }
@@ -69,10 +69,23 @@ struct CatalogPublicationCheckTests {
         }
     }
 
-    @Test func thePolicyIDIsANonEmptyString() {
-        for id: Any in ["", 7, NSNull()] {
+    static var notPolicyIDs: [Any] { [
+        "", 7, NSNull(), "m", "0b0e6f7c00004000800000000000000002", "{0b0e6f7c-0000-4000-8000-000000000002}",
+        "urn:uuid:0b0e6f7c-0000-4000-8000-000000000002", "0b0e6f7c-0000-4000-8000-00000000000g",
+        " 0b0e6f7c-0000-4000-8000-000000000002", "0b0e6f7c-0000-4000-8000-00000000000\u{FF41}",
+    ] }
+
+    @Test func thePolicyIDIsUUIDShaped() {
+        for id in Self.notPolicyIDs {
             #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id))) == .noPolicyID, "\(id)")
         }
+    }
+
+    @Test func aPolicyIDIsReadInEitherCaseAndLowercased() {
+        for id in [Self.id(0xAB), Self.id(0xAB).uppercased(), "0b0e6f7c-0000-4000-8000-0000000000Ab"] {
+            #expect(Self.read(Self.manifest(Self.metadataPolicy(uuid: id))).policyID == Self.id(0xAB), "\(id)")
+        }
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: Self.id(2).uppercased()))) == nil)
     }
 
     @Test func metadataMustHaveTheCatalogEntryType() {
@@ -126,6 +139,11 @@ struct CatalogPublicationCheckTests {
     @Test func metadataNeverReusesTheRecordingsPolicyID() {
         let id = "0b0e6f7c-0000-4000-8000-000000000001"
         #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id))) == .reusesRecordingPolicyID)
+        // Case variants are one Policy ID.
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id.uppercased()))) == .reusesRecordingPolicyID)
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id)),
+                           recording: Self.manifest(Self.recordingPolicy(uuid: id.uppercased()), mimeType: "video/mp4"))
+            == .reusesRecordingPolicyID)
     }
 
     @Test func unreadableManifestsAreRefused() {
@@ -189,9 +207,10 @@ struct CatalogPublicationCheckTests {
         let noUUID = Self.manifest(["body": ["dataAttributes": [["attribute": Self.campaign]]]],
                                    mimeType: CatalogEnvelope.mimeType)
         #expect(Self.checkEnvelope(noUUID) == .extraPolicyKeys)
-        for id: Any in ["", 7, NSNull()] {
+        for id in Self.notPolicyIDs {
             #expect(Self.checkEnvelope(Self.envelope(uuid: id)) == .noPolicyID, "\(id)")
         }
+        #expect(Self.checkEnvelope(Self.envelope(uuid: Self.envelopeID.uppercased())) == nil)
     }
 
     @Test func theEnvelopeHasExactlyOneAttributeOfItsOwner() {
@@ -304,6 +323,27 @@ struct CatalogPublicationCheckTests {
         #expect(throws: CatalogPublicationError.reusesEnvelopePolicyID(1)) {
             try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.envelopeID, Self.id(0xC)]))
         }
+        // Case variants are one Policy ID.
+        #expect(throws: CatalogPublicationError.duplicatePolicyID(2, first: 0)) {
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.id(0xB), Self.id(0xA).uppercased()]))
+        }
+        #expect(throws: CatalogPublicationError.reusesEnvelopePolicyID(1)) {
+            try Self.checkCatalog(Self.catalog(2, metadataIDs: [Self.id(0xA), Self.envelopeID.uppercased()]))
+        }
+    }
+
+    @Test func everyRecordingHasAPolicyID() {
+        for id in Self.notPolicyIDs {
+            var recordings = Self.recordings(3)
+            recordings[CreatorCatalogTests.hex(1)] = Self.manifest(Self.recordingPolicy(uuid: id), mimeType: "video/mp4")
+            #expect(throws: CatalogPublicationError.recordingPolicyID(1), "\(id)") {
+                try Self.checkCatalog(Self.catalog(3), recordings: recordings)
+            }
+        }
+        var recordings = Self.recordings(1)
+        recordings[CreatorCatalogTests.hex(0)] = Self.manifest(
+            Self.recordingPolicy(uuid: Self.id(0x100).uppercased()), mimeType: "video/mp4")
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1), recordings: recordings) }
     }
 
     @Test func aRefusalNamesItsEntry() {
@@ -353,12 +393,11 @@ struct CatalogPublicationCheckTests {
         let metaAttr = Self.manifest(Self.metadataPolicy(attributes: nfdAttr))
         #expect(Self.check(metaAttr, recording: recAttr) == .policyMismatch)
 
-        // Byte-distinct but canonically equivalent policy IDs are distinct to KAS.
-        #expect(throws: Never.self) {
-            try Self.checkCatalog(Self.catalog(2, metadataIDs: ["K", "\u{212A}"]))
-        }
-        #expect(throws: CatalogPublicationError.duplicatePolicyID(1, first: 0)) {
-            try Self.checkCatalog(Self.catalog(2, metadataIDs: ["\u{212A}", "\u{212A}"]))
+        // A Policy ID is ASCII: a look-alike letter that lowercases to a hex digit's look-alike is no Policy ID, and the
+        // ASCII one stays distinct from it.
+        let lookAlike = "0b0e6f7c-0000-4000-8000-00000000000\u{FF21}" // FULLWIDTH LATIN CAPITAL LETTER A
+        #expect(throws: CatalogPublicationError.metadata(1, .noPolicyID)) {
+            try Self.checkCatalog(Self.catalog(2, metadataIDs: [Self.id(0xA), lookAlike]))
         }
     }
 }

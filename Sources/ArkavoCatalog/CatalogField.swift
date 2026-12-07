@@ -23,6 +23,17 @@ public enum CatalogField {
         isIdentifier(value, maxBytes: maxContentIDBytes)
     }
 
+    /// Whether `value` is written as a Policy ID, a TDF policy `uuid`: exactly 36 bytes, `-` at offsets 8, 13, 18 and
+    /// 23, and a hex digit of either case everywhere else. The node's `is_uuid` classifies the same way; the simple,
+    /// braced and `urn:uuid:` forms are not Policy IDs. A Policy ID is compared lowercased.
+    public static func isUUIDShaped(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        guard bytes.count == 36 else { return false }
+        return bytes.indices.allSatisfy { index in
+            [8, 13, 18, 23].contains(index) ? bytes[index] == UInt8(ascii: "-") : isHexDigit(bytes[index])
+        }
+    }
+
     /// A BLAKE3 or SHA-256 digest as the contracts write it: exactly 64 lowercase hex characters.
     public static func isLowercaseHexDigest(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { isDigit($0) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0) }
@@ -155,6 +166,10 @@ public enum CatalogField {
 
     private static func isDigit(_ byte: UInt8) -> Bool {
         (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+    }
+
+    private static func isHexDigit(_ byte: UInt8) -> Bool {
+        isDigit(byte) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte | 0x20)
     }
 
     /// The WHATWG host parser's "ends in a number" test for one label: all digits, or `0x` or `0X` and hex digits.
