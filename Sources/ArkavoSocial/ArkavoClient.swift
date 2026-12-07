@@ -194,6 +194,10 @@ public final class ArkavoClient: NSObject {
     /// Tells the system which passkeys identity no longer accepts.
     var credentialReporter: any PasskeyCredentialReporting = SystemPasskeyCredentialReporter()
 
+    /// The registrations this client left unconfirmed (#109), kept here as well as in `credentialStore`, so
+    /// a keychain that fails to save or read them never ends a passkey's window early.
+    var unconfirmedInMemory: [UnconfirmedRegistration] = []
+
     /// App Attest for the registration preflight. A test installs a stub: none may make a real key, since
     /// a device's App Attest key budget can't be reset.
     var appAttester: any AppAttesting = LiveAppAttester()
@@ -1506,6 +1510,8 @@ public final class ArkavoClient: NSObject {
         ]
         finishRequest.httpBody = try JSONSerialization.data(withJSONObject: parameters)
 
+        // identity looks the passkey up after this, which is when a registration window is judged (#109).
+        let finishSentAt = passkeySessions.now()
         let (replyData, finishResponse) = try await httpData(finishRequest)
         guard let finishHTTPResponse = finishResponse as? HTTPURLResponse else {
             throw ArkavoError.authenticationFailed("Invalid response from server")
@@ -1519,7 +1525,7 @@ public final class ArkavoClient: NSObject {
         // else must not remove a passkey from the person's device. Nor does
         // identity's own while a registration may still create its account.
         case 404 where replyText == "Unknown Passkey":
-            try await refuseUnknownPasskey(assertion.credentialID)
+            try await refuseUnknownPasskey(assertion.credentialID, sentAt: finishSentAt)
         case 503 where Self.errorCode(from: replyData) == "registration_pending":
             try refusePendingRegistration(
                 assertion.credentialID, retryAfter: finishHTTPResponse.value(forHTTPHeaderField: "Retry-After")

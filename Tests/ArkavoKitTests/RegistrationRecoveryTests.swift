@@ -426,6 +426,72 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertEqual(store.unconfirmed.count, 1)
     }
 
+    // MARK: - The window never ends early
+
+    /// A keychain that loses the record: this client still holds it.
+    func testALostSaveStillKeepsThePasskeyInsideTheWindow() async {
+        store.unconfirmedSavesFail = true
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+        script([Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: deadline) { try await client.confirmRegistration() }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+    }
+
+    /// A keychain that can't be read: a passkey is never reported on a guess.
+    func testAnUnreadableKeychainReportsNothing() async {
+        store.unconfirmedUnreadable = true
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        do {
+            _ = try await client.passkeyCeremony(account: nil)
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected: the sign-in still fails as before
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// identity looked the passkey up after the finish was sent, so that is when the window is judged:
+    /// sent a second before the mark and answered after it, the 404 is not final.
+    func testTheWindowIsJudgedWhenTheSignInsFinishWasSent() async {
+        let deadline = clock.now.addingTimeInterval(90)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false)]
+        clock.now = deadline.addingTimeInterval(-1)
+        script([Self.signInOptions, Self.unknownPasskey])
+        let scripted = http.perform
+        client.httpData = { [clock] request in
+            if request.httpMethod == "POST" { clock.now = deadline.addingTimeInterval(5) }
+            return try await scripted(request)
+        }
+
+        await expectUnconfirmed(retryAfter: deadline.addingTimeInterval(5)) { try await client.passkeyCeremony(account: nil) }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// The common outcome: the lost answer's account is found, and the registration ends with a session.
+    func testARecoveredRegistrationOpensASessionAndHandsOutItsFirstRenewal() async throws {
+        let opened = #"{"sessionId":"0f0e0d0c-0b0a-8908-8706-050403020100","credential":"1.Zmlyc3Q","sessionExpiresAt":1790086400,"idleTimeoutSeconds":3960}"#
+        let renewed = #"{"token":"renewed-token","expiresAt":1790003600,"credential":"2.c2Vjb25k","sessionExpiresAt":1790086400}"#
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.signedIn, .status(201, opened), .status(200, renewed)])
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration, Registration(
+            account: Self.account, token: "renewed-token", expiresAt: Date(timeIntervalSince1970: 1_790_003_600)
+        ))
+        XCTAssertTrue(registration.hasSession)
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + Self.signInPaths + ["/session", "/session/refresh"])
+        XCTAssertEqual(http.requests[6].value(forHTTPHeaderField: "X-Auth-Token"), Self.signInToken)
+    }
+
     // MARK: - identity 0.54.0
 
     /// 500 `registered`: the account was created, so no 404 is ever final for its passkey.

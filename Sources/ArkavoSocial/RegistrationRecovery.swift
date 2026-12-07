@@ -76,21 +76,51 @@ extension ArkavoClient {
 
     // MARK: - Records
 
+    /// What is known of a passkey's registration.
+    enum UnconfirmedLookup: Equatable {
+        /// Left unconfirmed: the latest `notBefore` and any `created` this client or the keychain holds.
+        case record(UnconfirmedRegistration)
+        /// No registration left it unconfirmed.
+        case none
+        /// The keychain's records can't be read, and this client holds none for it.
+        case unreadable
+    }
+
+    func lookupUnconfirmed(_ credentialID: Data) -> UnconfirmedLookup {
+        let stored = credentialStore.unconfirmedRegistrations()
+        let matching = (unconfirmedInMemory + (stored ?? [])).filter { $0.credentialID == credentialID }
+        guard var record = matching.first else { return stored == nil ? .unreadable : .none }
+        for other in matching.dropFirst() {
+            record.notBefore = max(record.notBefore, other.notBefore)
+            record.created = record.created || other.created
+        }
+        return .record(record)
+    }
+
     func unconfirmedRegistration(_ credentialID: Data) -> UnconfirmedRegistration? {
-        credentialStore.unconfirmedRegistrations().last { $0.credentialID == credentialID }
+        if case let .record(record) = lookupUnconfirmed(credentialID) { return record }
+        return nil
     }
 
     /// Keeps `record`, replacing one for the same passkey. At most the latest eight are kept.
     func rememberUnconfirmed(_ record: UnconfirmedRegistration) {
-        var records = credentialStore.unconfirmedRegistrations().filter { $0.credentialID != record.credentialID }
-        records.append(record)
-        credentialStore.saveUnconfirmedRegistrations(Array(records.suffix(8)))
+        func replacing(_ records: [UnconfirmedRegistration]) -> [UnconfirmedRegistration] {
+            Array((records.filter { $0.credentialID != record.credentialID } + [record]).suffix(8))
+        }
+        unconfirmedInMemory = replacing(unconfirmedInMemory)
+        credentialStore.saveUnconfirmedRegistrations(replacing(credentialStore.unconfirmedRegistrations() ?? []))
     }
 
     func forgetUnconfirmed(_ credentialID: Data) {
-        let records = credentialStore.unconfirmedRegistrations()
+        unconfirmedInMemory.removeAll { $0.credentialID == credentialID }
+        guard let records = credentialStore.unconfirmedRegistrations() else { return }
         let kept = records.filter { $0.credentialID != credentialID }
         if kept.count != records.count { credentialStore.saveUnconfirmedRegistrations(kept) }
+    }
+
+    /// The latest registration left unconfirmed, by this client or, failing that, any on the keychain.
+    private func latestUnconfirmed() -> UnconfirmedRegistration? {
+        unconfirmedInMemory.last ?? credentialStore.unconfirmedRegistrations()?.last
     }
 
     // MARK: - Recovery
@@ -129,7 +159,7 @@ extension ArkavoClient {
     ///   the registration can be tried again); `invalidState` when no registration is unconfirmed.
     public func confirmRegistration() async throws -> Registration {
         guard !isDeletingAccount else { throw ArkavoError.invalidState }
-        guard let record = credentialStore.unconfirmedRegistrations().last else { throw ArkavoError.invalidState }
+        guard let record = latestUnconfirmed() else { throw ArkavoError.invalidState }
         return try await signInUnconfirmed(record.credentialID).0
     }
 
@@ -164,16 +194,25 @@ extension ArkavoClient {
 
     // MARK: - Answers to a sign-in
 
-    /// identity's 404 `Unknown Passkey` for `credentialID`, at any sign-in. Final, it reports the
-    /// passkey, forgets any record of it, and throws `unknownPasskey`. Not yet final (a registration
-    /// left the passkey unconfirmed and its account may still be created), it reports nothing and
-    /// throws `registrationUnconfirmed`.
-    func refuseUnknownPasskey(_ credentialID: Data) async throws -> Never {
-        let record = unconfirmedRegistration(credentialID)
+    /// identity's 404 `Unknown Passkey` for `credentialID`, at any sign-in whose finish was sent at
+    /// `sentAt` (identity looked the passkey up after that). Final, it reports the passkey, forgets any
+    /// record of it, and throws `unknownPasskey`. Not yet final (a registration left the passkey
+    /// unconfirmed and its account may still be created), it reports nothing and throws
+    /// `registrationUnconfirmed`. When the keychain's records can't be read, it reports nothing and
+    /// throws `unknownPasskey`: a passkey is never reported on a guess.
+    func refuseUnknownPasskey(_ credentialID: Data, sentAt: Date) async throws -> Never {
         let now = passkeySessions.now()
-        guard Self.unknownPasskeyIsFinal(record, at: now) else {
-            print("ArkavoClient: unknown passkey of an unconfirmed registration; kept")
-            throw ArkavoError.registrationUnconfirmed(retryAfter: max(record?.notBefore ?? now, now))
+        switch lookupUnconfirmed(credentialID) {
+        case let .record(record):
+            guard Self.unknownPasskeyIsFinal(record, at: sentAt) else {
+                print("ArkavoClient: unknown passkey of an unconfirmed registration; kept")
+                throw ArkavoError.registrationUnconfirmed(retryAfter: max(record.notBefore, now))
+            }
+        case .unreadable:
+            print("ArkavoClient: unknown passkey, but unconfirmed registrations can't be read; not reported")
+            throw ArkavoError.unknownPasskey
+        case .none:
+            break
         }
         await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credentialID)
         forgetUnconfirmed(credentialID)

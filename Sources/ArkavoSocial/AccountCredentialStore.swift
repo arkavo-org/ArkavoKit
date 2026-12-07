@@ -23,8 +23,9 @@ protocol AccountCredentialStore {
     func deleteAppleAccount()
     /// The App Attest key a registration's preflight attested.
     func saveDeviceAttestKeyID(_ keyID: String) throws
-    /// The registrations whose accounts aren't known to exist yet (#109), oldest first.
-    func unconfirmedRegistrations() -> [UnconfirmedRegistration]
+    /// The registrations whose accounts aren't known to exist yet (#109), oldest first; nil when they
+    /// can't be read, which is not the same as none.
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration]?
     /// Replaces them; none removes the item.
     func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration])
 }
@@ -45,11 +46,17 @@ struct KeychainCredentialStore: AccountCredentialStore {
     private static let unconfirmedService = "com.arkavo.webauthn"
     private static let unconfirmedAccount = "unconfirmed_registrations"
 
-    func unconfirmedRegistrations() -> [UnconfirmedRegistration] {
-        guard let data = try? KeychainManager.load(service: Self.unconfirmedService, account: Self.unconfirmedAccount,
-                                                   accessGroup: KeychainManager.sharedAccessGroup)
-        else { return [] }
-        return (try? JSONDecoder().decode([UnconfirmedRegistration].self, from: data)) ?? []
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration]? {
+        let data: Data
+        do {
+            data = try KeychainManager.load(service: Self.unconfirmedService, account: Self.unconfirmedAccount,
+                                            accessGroup: KeychainManager.sharedAccessGroup)
+        } catch KeychainManager.KeychainError.itemNotFound {
+            return []
+        } catch {
+            return nil
+        }
+        return try? JSONDecoder().decode([UnconfirmedRegistration].self, from: data)
     }
 
     func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration]) {
