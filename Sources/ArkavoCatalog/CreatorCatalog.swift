@@ -49,8 +49,11 @@ public struct CreatorCatalog: Sendable, Equatable {
 
     /// One listed recording.
     public struct Entry: Sendable, Equatable {
+        /// The item's ID. New publishes use the recording's Policy ID, its lowercase TDF policy `uuid`: a UUID-shaped
+        /// `contentID` must be exactly that, at version 1 (`CatalogPublicationCheck`). Older `rec-…` IDs stay as they are.
         public var contentID: String
-        /// 1 to 2^53 − 1. A republish with a different payload uses a larger version.
+        /// 1 to 2^53 − 1. A republish with a different payload uses a larger version, except under a Policy ID, whose
+        /// version is always 1: a new file is a new Policy ID.
         public var version: UInt64
         /// BLAKE3 of the recording's TDF bytes, 64 lowercase hex characters.
         public var payloadHash: String
@@ -84,6 +87,8 @@ public struct CreatorCatalog: Sendable, Equatable {
 
     /// The version a publish of `payloadHash` as `contentID` takes, which its metadata must carry: 1 for a new
     /// contentID, the listed version when the payload is the same, and one more when it differs. Nil past `maxVersion`.
+    /// For a listed Policy ID with a different payload that is 2, which `CatalogPublicationCheck` refuses
+    /// (`policyIDVersion`): a new file under a Policy ID is a re-protect, which makes a new Policy ID.
     public func version(forPublishing contentID: String, payloadHash: String) -> UInt64? {
         guard let listed = entry(contentID: contentID) else { return 1 }
         if listed.payloadHash.utf8.elementsEqual(payloadHash.utf8) { return listed.version }

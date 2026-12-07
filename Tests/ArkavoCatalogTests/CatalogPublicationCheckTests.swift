@@ -10,6 +10,9 @@ struct CatalogPublicationCheckTests {
     static let kas = "https://platform.arkavo.net/kas"
     static let campaign = "https://patreon.arkavo.com/attr/campaign/value/12345678"
     static let other = "https://patreon.arkavo.com/attr/campaign/value/99"
+    /// A Policy ID: `0b0e6f7c-0000-4000-8000-` then `n` as 12 lowercase hex digits.
+    static func id(_ n: Int) -> String { "0b0e6f7c-0000-4000-8000-" + String(format: "%012x", n) }
+    static let envelopeID = id(0xE0)
 
     static func manifest(_ policy: Any, kas: [String] = [kas], mimeType: String? = CatalogEntryMetadata.mimeType) -> Data {
         let policyJSON = try! JSONSerialization.data(withJSONObject: policy)
@@ -27,7 +30,7 @@ struct CatalogPublicationCheckTests {
         return try! JSONSerialization.data(withJSONObject: manifest)
     }
 
-    static func recordingPolicy(uuid: String = "0b0e6f7c-0000-4000-8000-000000000001") -> [String: Any] {
+    static func recordingPolicy(uuid: Any = "0b0e6f7c-0000-4000-8000-000000000001") -> [String: Any] {
         ["uuid": uuid, "body": ["dataAttributes": [["attribute": campaign]], "dissem": [String]()],
          "arkavo:classification": "general"]
     }
@@ -66,10 +69,23 @@ struct CatalogPublicationCheckTests {
         }
     }
 
-    @Test func thePolicyIDIsANonEmptyString() {
-        for id: Any in ["", 7, NSNull()] {
+    static var notPolicyIDs: [Any] { [
+        "", 7, NSNull(), "m", "0b0e6f7c00004000800000000000000002", "{0b0e6f7c-0000-4000-8000-000000000002}",
+        "urn:uuid:0b0e6f7c-0000-4000-8000-000000000002", "0b0e6f7c-0000-4000-8000-00000000000g",
+        " 0b0e6f7c-0000-4000-8000-000000000002", "0b0e6f7c-0000-4000-8000-00000000000\u{FF41}",
+    ] }
+
+    @Test func thePolicyIDIsUUIDShaped() {
+        for id in Self.notPolicyIDs {
             #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id))) == .noPolicyID, "\(id)")
         }
+    }
+
+    @Test func aPolicyIDIsReadInEitherCaseAndLowercased() {
+        for id in [Self.id(0xAB), Self.id(0xAB).uppercased(), "0b0e6f7c-0000-4000-8000-0000000000Ab"] {
+            #expect(Self.read(Self.manifest(Self.metadataPolicy(uuid: id))).policyID == Self.id(0xAB), "\(id)")
+        }
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: Self.id(2).uppercased()))) == nil)
     }
 
     @Test func metadataMustHaveTheCatalogEntryType() {
@@ -80,7 +96,7 @@ struct CatalogPublicationCheckTests {
 
     @Test func attributesCompareAsSetsOfWholeValues() {
         let two = { (a: String, b: String) in [["attribute": a], ["attribute": b]] }
-        let recording = Self.manifest(Self.metadataPolicy(uuid: "r", attributes: two(Self.campaign, Self.other)))
+        let recording = Self.manifest(Self.metadataPolicy(uuid: Self.id(1), attributes: two(Self.campaign, Self.other)))
         #expect(Self.check(Self.manifest(Self.metadataPolicy(attributes: two(Self.other, Self.campaign))),
                            recording: recording) == nil)
         let repeated = [["attribute": Self.other], ["attribute": Self.campaign], ["attribute": Self.other]]
@@ -99,11 +115,11 @@ struct CatalogPublicationCheckTests {
     }
 
     @Test func absentNullAndEmptyListsAreTheSame() {
-        let empty = Self.manifest(["uuid": "r", "body": ["dataAttributes": [String](), "dissem": [String]()]])
+        let empty = Self.manifest(["uuid": Self.id(1), "body": ["dataAttributes": [String](), "dissem": [String]()]])
         for body: Any in [["dataAttributes": NSNull()], [String: Any](), "not an object"] {
-            #expect(Self.check(Self.manifest(["uuid": "m", "body": body]), recording: empty) == nil, "\(body)")
+            #expect(Self.check(Self.manifest(["uuid": Self.id(3), "body": body]), recording: empty) == nil, "\(body)")
         }
-        #expect(Self.check(Self.manifest(["uuid": "m", "body": [String: Any]()])) == .policyMismatch)
+        #expect(Self.check(Self.manifest(["uuid": Self.id(3), "body": [String: Any]()])) == .policyMismatch)
     }
 
     @Test func theDisseminationListMustMatch() {
@@ -123,6 +139,11 @@ struct CatalogPublicationCheckTests {
     @Test func metadataNeverReusesTheRecordingsPolicyID() {
         let id = "0b0e6f7c-0000-4000-8000-000000000001"
         #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id))) == .reusesRecordingPolicyID)
+        // Case variants are one Policy ID.
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id.uppercased()))) == .reusesRecordingPolicyID)
+        #expect(Self.check(Self.manifest(Self.metadataPolicy(uuid: id)),
+                           recording: Self.manifest(Self.recordingPolicy(uuid: id.uppercased()), mimeType: "video/mp4"))
+            == .reusesRecordingPolicyID)
     }
 
     @Test func unreadableManifestsAreRefused() {
@@ -136,6 +157,25 @@ struct CatalogPublicationCheckTests {
         #expect(CatalogTDFManifest(manifestJSON: Data(#"{"encryptionInformation":{"policy":"\#(policy)","keyAccess":[]}}"#.utf8)) != nil)
     }
 
+    /// A policy every reader reads the same way: no member repeated in any object, and no other spelling of `uuid`.
+    @Test func anAmbiguousPolicyIsUnreadable() {
+        func manifest(_ policy: String) -> CatalogTDFManifest? {
+            let encoded = Data(policy.utf8).base64EncodedString()
+            return CatalogTDFManifest(manifestJSON: Data(#"{"encryptionInformation":{"policy":"\#(encoded)","keyAccess":[]}}"#.utf8))
+        }
+        let a = Self.id(0xA), b = Self.id(0xB)
+        #expect(manifest(#"{"uuid":"\#(a)","uuid":"\#(b)"}"#) == nil)
+        #expect(manifest(#"{"uuid":"\#(a)","body":{"dissem":[],"dissem":["x"]}}"#) == nil)
+        for variant in ["UUID", "Uuid", "uUiD"] {
+            #expect(manifest(#"{"uuid":"\#(a)","\#(variant)":"\#(b)"}"#) == nil)
+            #expect(manifest(#"{"\#(variant)":"\#(b)","uuid":"\#(a)"}"#) == nil)
+            #expect(manifest(#"{"\#(variant)":"\#(b)","body":{}}"#) == nil)
+        }
+        // Below the top, and names that only resemble it, are not the Policy ID.
+        let nested = manifest(#"{"uuid":"\#(a)","body":{"UUID":"x","dataAttributes":[{"Uuid":1}]},"uuids":[],"uid":0}"#)
+        #expect(nested?.policyID == a)
+    }
+
     @Test func aManifestPrintsNothingOfItsPolicy() {
         let manifest = Self.read(Self.manifest(Self.metadataPolicy()))
         #expect(String(describing: manifest) == "TDF manifest")
@@ -144,7 +184,7 @@ struct CatalogPublicationCheckTests {
 
     // MARK: The envelope
 
-    static func envelope(attributes: Any = [["attribute": campaign]], uuid: Any = "envelope",
+    static func envelope(attributes: Any = [["attribute": campaign]], uuid: Any = envelopeID,
                          dissem: Any = [String](), extra: [String: Any] = [:],
                          mimeType: String? = CatalogEnvelope.mimeType, kas: [String] = [kas]) -> Data {
         var policy: [String: Any] = ["uuid": uuid, "body": ["dataAttributes": attributes, "dissem": dissem]]
@@ -186,9 +226,10 @@ struct CatalogPublicationCheckTests {
         let noUUID = Self.manifest(["body": ["dataAttributes": [["attribute": Self.campaign]]]],
                                    mimeType: CatalogEnvelope.mimeType)
         #expect(Self.checkEnvelope(noUUID) == .extraPolicyKeys)
-        for id: Any in ["", 7, NSNull()] {
+        for id in Self.notPolicyIDs {
             #expect(Self.checkEnvelope(Self.envelope(uuid: id)) == .noPolicyID, "\(id)")
         }
+        #expect(Self.checkEnvelope(Self.envelope(uuid: Self.envelopeID.uppercased())) == nil)
     }
 
     @Test func theEnvelopeHasExactlyOneAttributeOfItsOwner() {
@@ -232,14 +273,14 @@ struct CatalogPublicationCheckTests {
         CreatorCatalog(owner: "owner", entries: (0..<count).map { index in
             CreatorCatalog.Entry(contentID: "rec-\(index)", version: 1, payloadHash: CreatorCatalogTests.hex(index),
                                  payloadSize: 1, metadata: metadata[index]
-                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? "metadata-\(index)"))))
+                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? id(0x200 + index)))))
         })
     }
 
     static func recordings(_ count: Int) -> [String: Data] {
         var recordings: [String: Data] = [:]
         for index in 0..<count {
-            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: "recording-\(index)"),
+            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: id(0x100 + index)),
                                                                   mimeType: "video/mp4")
         }
         return recordings
@@ -257,7 +298,7 @@ struct CatalogPublicationCheckTests {
     }
 
     @Test func theLegacyManifestNameIsRead() {
-        let legacy = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: "m")), name: "0.manifest.json")
+        let legacy = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: Self.id(3))), name: "0.manifest.json")
         #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1, metadata: [0: legacy])) }
     }
 
@@ -273,9 +314,9 @@ struct CatalogPublicationCheckTests {
     @Test func everyRecordingCarriesTheEnvelopeAttribute() {
         var recordings = Self.recordings(3)
         recordings[CreatorCatalogTests.hex(2)] = Self.manifest(
-            ["uuid": "recording-2", "body": ["dataAttributes": [["attribute": Self.other]], "dissem": [String]()]],
+            ["uuid": Self.id(0x102), "body": ["dataAttributes": [["attribute": Self.other]], "dissem": [String]()]],
             mimeType: "video/mp4")
-        let otherMetadata = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: "metadata-2",
+        let otherMetadata = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: Self.id(0x202),
                                                                         attributes: [["attribute": Self.other]])))
         #expect(throws: CatalogPublicationError.lacksCatalogAttribute(2)) {
             try Self.checkCatalog(Self.catalog(3, metadata: [2: otherMetadata]), recordings: recordings)
@@ -283,7 +324,7 @@ struct CatalogPublicationCheckTests {
         let withExtraKey = [["attribute": Self.campaign, "displayName": "Campaign"]]
         recordings = Self.recordings(1)
         recordings[CreatorCatalogTests.hex(0)] = Self.manifest(
-            ["uuid": "recording-0", "body": ["dataAttributes": withExtraKey, "dissem": [String]()]], mimeType: "video/mp4")
+            ["uuid": Self.id(0x100), "body": ["dataAttributes": withExtraKey, "dissem": [String]()]], mimeType: "video/mp4")
         let metadata = Self.ztdf(Self.manifest(Self.metadataPolicy(attributes: withExtraKey)))
         #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1, metadata: [0: metadata]), recordings: recordings) }
     }
@@ -296,11 +337,76 @@ struct CatalogPublicationCheckTests {
 
     @Test func aRepeatedMetadataPolicyIDNamesBothEntries() {
         #expect(throws: CatalogPublicationError.duplicatePolicyID(2, first: 0)) {
-            try Self.checkCatalog(Self.catalog(3, metadataIDs: ["a", "b", "a"]))
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.id(0xB), Self.id(0xA)]))
         }
         #expect(throws: CatalogPublicationError.reusesEnvelopePolicyID(1)) {
-            try Self.checkCatalog(Self.catalog(3, metadataIDs: ["a", "envelope", "c"]))
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.envelopeID, Self.id(0xC)]))
         }
+        // Case variants are one Policy ID.
+        #expect(throws: CatalogPublicationError.duplicatePolicyID(2, first: 0)) {
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.id(0xB), Self.id(0xA).uppercased()]))
+        }
+        #expect(throws: CatalogPublicationError.reusesEnvelopePolicyID(1)) {
+            try Self.checkCatalog(Self.catalog(2, metadataIDs: [Self.id(0xA), Self.envelopeID.uppercased()]))
+        }
+    }
+
+    /// A catalog of one entry listing `contentID` at `version` for recording 0, whose Policy ID is `id(0x100)`.
+    static func policyIDCatalog(_ contentID: String, version: UInt64 = 1) -> CreatorCatalog {
+        CreatorCatalog(owner: "owner", entries: [CreatorCatalog.Entry(
+            contentID: contentID, version: version, payloadHash: CreatorCatalogTests.hex(0), payloadSize: 1,
+            metadata: ztdf(manifest(metadataPolicy(uuid: id(0x200)))))])
+    }
+
+    @Test func aPolicyIDContentIDIsItsRecordingsPolicyIDAtVersionOne() {
+        let policyID = Self.id(0x100)
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(policyID)) }
+        // The manifest's uuid is read in either case and lowercased; the contentID is compared as written.
+        var upperManifest = Self.recordings(1)
+        upperManifest[CreatorCatalogTests.hex(0)] = Self.manifest(Self.recordingPolicy(uuid: policyID.uppercased()),
+                                                                  mimeType: "video/mp4")
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(policyID), recordings: upperManifest) }
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(policyID, version: 2))
+        }
+        for contentID in [policyID.uppercased(), Self.id(0x101), "00000000-0000-0000-0000-000000000000"] {
+            #expect(throws: CatalogPublicationError.contentIDNotPolicyID(0), "\(contentID)") {
+                try Self.checkCatalog(Self.policyIDCatalog(contentID))
+            }
+        }
+        // Both faults: the version is checked first, as the node does.
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(Self.id(0x101), version: 2))
+        }
+        // Other contentIDs are not compared with the policy, at any version.
+        for contentID in ["rec-0", "rec-2b9c4f1e0d8a4c7f9e1d3b5a6c8f0e2d", "6a1d2c3b4e5f4a6b8c7d9e0f1a2b3c4d"] {
+            #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(contentID, version: 7)) }
+        }
+    }
+
+    @Test func aNewFileUnderAListedPolicyIDTakesVersionTwoWhichIsRefused() throws {
+        let policyID = Self.id(0x100)
+        let catalog = Self.policyIDCatalog(policyID)
+        let version = try #require(catalog.version(forPublishing: policyID, payloadHash: CreatorCatalogTests.hex(9)))
+        #expect(version == 2)
+        #expect(catalog.version(forPublishing: policyID, payloadHash: CreatorCatalogTests.hex(0)) == 1)
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(policyID, version: version))
+        }
+    }
+
+    @Test func everyRecordingHasAPolicyID() {
+        for id in Self.notPolicyIDs {
+            var recordings = Self.recordings(3)
+            recordings[CreatorCatalogTests.hex(1)] = Self.manifest(Self.recordingPolicy(uuid: id), mimeType: "video/mp4")
+            #expect(throws: CatalogPublicationError.recordingPolicyID(1), "\(id)") {
+                try Self.checkCatalog(Self.catalog(3), recordings: recordings)
+            }
+        }
+        var recordings = Self.recordings(1)
+        recordings[CreatorCatalogTests.hex(0)] = Self.manifest(
+            Self.recordingPolicy(uuid: Self.id(0x100).uppercased()), mimeType: "video/mp4")
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1), recordings: recordings) }
     }
 
     @Test func aRefusalNamesItsEntry() {
@@ -346,16 +452,15 @@ struct CatalogPublicationCheckTests {
 
         let nfcAttr = [["attribute": "https://patreon.arkavo.com/attr/campaign/value/\u{00E9}"]]
         let nfdAttr = [["attribute": "https://patreon.arkavo.com/attr/campaign/value/e\u{0301}"]]
-        let recAttr = Self.manifest(["uuid": "r", "body": ["dataAttributes": nfcAttr, "dissem": [String]()]], mimeType: "video/mp4")
+        let recAttr = Self.manifest(["uuid": Self.id(1), "body": ["dataAttributes": nfcAttr, "dissem": [String]()]], mimeType: "video/mp4")
         let metaAttr = Self.manifest(Self.metadataPolicy(attributes: nfdAttr))
         #expect(Self.check(metaAttr, recording: recAttr) == .policyMismatch)
 
-        // Byte-distinct but canonically equivalent policy IDs are distinct to KAS.
-        #expect(throws: Never.self) {
-            try Self.checkCatalog(Self.catalog(2, metadataIDs: ["K", "\u{212A}"]))
-        }
-        #expect(throws: CatalogPublicationError.duplicatePolicyID(1, first: 0)) {
-            try Self.checkCatalog(Self.catalog(2, metadataIDs: ["\u{212A}", "\u{212A}"]))
+        // A Policy ID is ASCII: a look-alike letter that lowercases to a hex digit's look-alike is no Policy ID, and the
+        // ASCII one stays distinct from it.
+        let lookAlike = "0b0e6f7c-0000-4000-8000-00000000000\u{FF21}" // FULLWIDTH LATIN CAPITAL LETTER A
+        #expect(throws: CatalogPublicationError.metadata(1, .noPolicyID)) {
+            try Self.checkCatalog(Self.catalog(2, metadataIDs: [Self.id(0xA), lookAlike]))
         }
     }
 }

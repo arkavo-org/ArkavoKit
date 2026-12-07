@@ -69,20 +69,30 @@ public actor NTDFStreamingManager {
         self.rtmpPublisher = RTMPPublisher()
     }
 
-    /// Build policy JSON bytes for a collection, preserving any caller-supplied
-    /// access-control policy (`body`, `dataAttributes`, `dissem`, etc.) while assigning
-    /// a fresh policy UUID on rotation.
-    static func buildPolicyData(from template: Data?, freshUUID: String = UUID().uuidString.lowercased()) -> (data: Data, uuid: String) {
+    /// Build policy JSON bytes for a collection: the caller's template, keeping its access control (`body`,
+    /// `dataAttributes`, `dissem`, etc.), or a default open-access policy, either way with `freshUUID` as its Policy ID.
+    /// Every collection, the first and each rotation's, gets its own lowercase Policy ID minted here; a template's own
+    /// `uuid` is never sent.
+    ///
+    /// Throws `collectionCreationFailed` for a template this can't stamp: not a JSON object, one with neither `uuid`
+    /// nor `body`, or one with another spelling of `uuid` (`UUID`, `Uuid`…). Sent as written, it would carry no Policy
+    /// ID, or another one than this reports.
+    static func buildPolicyData(from template: Data?,
+                                freshUUID: String = UUID().uuidString.lowercased()) throws -> (data: Data, uuid: String) {
         if let template, !template.isEmpty {
-            if var jsonObject = (try? JSONSerialization.jsonObject(with: template)) as? [String: Any],
-               jsonObject["uuid"] != nil || jsonObject["body"] != nil {
-                jsonObject["uuid"] = freshUUID
-                if let reencoded = try? JSONSerialization.data(withJSONObject: jsonObject) {
-                    return (reencoded, freshUUID)
-                }
+            guard var jsonObject = (try? JSONSerialization.jsonObject(with: template)) as? [String: Any],
+                  jsonObject["uuid"] != nil || jsonObject["body"] != nil else {
+                throw NTDFStreamingError.collectionCreationFailed("The policy is not a JSON policy object")
             }
-            // Non-JSON or custom policy bytes: preserve verbatim
-            return (template, freshUUID)
+            // Another spelling of `uuid` would be sent beside the fresh one.
+            guard !jsonObject.keys.contains(where: { $0 != "uuid" && $0.count == 4 && $0.lowercased() == "uuid" && $0.allSatisfy(\.isASCII) }) else {
+                throw NTDFStreamingError.collectionCreationFailed("The policy has another spelling of uuid")
+            }
+            jsonObject["uuid"] = freshUUID
+            guard let reencoded = try? JSONSerialization.data(withJSONObject: jsonObject) else {
+                throw NTDFStreamingError.collectionCreationFailed("The policy is not a JSON policy object")
+            }
+            return (reencoded, freshUUID)
         }
 
         // Default open-access policy when caller did not supply one
@@ -99,9 +109,21 @@ public actor NTDFStreamingManager {
     }
 
     /// Initialize encryption: fetch KAS key and create NanoTDF Collection
-    /// - Parameter policy: Policy data (if nil, creates default open-access policy)
+    /// - Parameter policy: A JSON policy object, kept for its access control; every collection gets a fresh lowercase
+    ///   Policy ID in place of its `uuid`. If nil, a default open-access policy. Throws `collectionCreationFailed` for a
+    ///   policy that is not a JSON object with a `uuid` or a `body`.
     public func initialize(policy: Data? = nil) async throws {
         state = .initializing
+
+        // A fresh Policy ID, stamped into the caller's policy (or the default open-access one) before any request.
+        let storedTemplate = (policy?.isEmpty == false) ? policy : nil
+        let built: (data: Data, uuid: String)
+        do {
+            built = try Self.buildPolicyData(from: storedTemplate)
+        } catch {
+            state = .error(error.localizedDescription)
+            throw error
+        }
 
         do {
             // 1. Fetch KAS public key and create metadata
@@ -113,18 +135,10 @@ public actor NTDFStreamingManager {
             let kasKeyHex = kasPublicKeyData.map { String(format: "%02X", $0) }.joined()
             print("🔐 [DEBUG] KAS public key (\(kasPublicKeyData.count) bytes): \(kasKeyHex)")
 
-            // 2. Store caller's policy template so key rotations preserve access control
-            let storedTemplate = (policy?.isEmpty == false) ? policy : nil
+            // 2. Keep the caller's template so key rotations preserve its access control.
             self.policyTemplate = storedTemplate
-
-            let policyData: Data
-            if let storedTemplate {
-                policyData = storedTemplate
-            } else {
-                let built = Self.buildPolicyData(from: nil)
-                policyData = built.data
-                print("🔐 Using default open-access policy: \(built.uuid)")
-            }
+            let policyData = built.data
+            print("🔐 Policy ID: \(built.uuid)\(storedTemplate == nil ? " (default open-access policy)" : "")")
 
             // 3. Build NanoTDF Collection (uses v12 L1L format by default)
             let newCollection = try await NanoTDFCollectionBuilder()
@@ -392,7 +406,7 @@ public actor NTDFStreamingManager {
         print("🔐 [NTDFStreamingManager] Using KAS public key (\(kasKeyData.count) bytes): \(kasKeyHex)")
 
         // Preserve the caller's access-control policy template with a fresh UUID
-        let (policyData, policyUUID) = Self.buildPolicyData(from: policyTemplate)
+        let (policyData, policyUUID) = try Self.buildPolicyData(from: policyTemplate)
 
         // Build new collection locally (do not swap self.collection until headers are sent)
         let newCollection = try await NanoTDFCollectionBuilder()

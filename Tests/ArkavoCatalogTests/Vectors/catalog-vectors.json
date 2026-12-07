@@ -1120,5 +1120,150 @@
    "valid": false,
    "text": "[\"arkavo.catalog-pointer/2\",\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",7,\"729d79721d28362279f6e2a5a9e0f7b64a7e9097adfa67207f41b615618d01e7\",97,\"03f745d8d08d9e9e11cabf33d85e8beb452eb3a2b2e541f92e1703c1f4152df4\",\"2026-10-19T01:02:03Z\"]"
   }
- ]
+ ],
+ "uuidShapedContentIDs": {
+  "description": "The Policy ID rule for catalog entries. A contentID that is UUID-shaped names a Policy ID: exactly 36 bytes, `-` at byte offsets 8, 13, 18 and 23, and a hex digit of either case at every other offset (the node's `is_uuid`; ArkavoKit's `CatalogField.isUUIDShaped`). `shapes` lists strings and whether each is UUID-shaped. Each `publish` case is one /2 entry listing `contentID` at `version` for a recording whose manifest policy `uuid` is `policyUUID`, written as the manifest writes it; the node lowercases that uuid at once and compares the contentID as written. `refusal` is null when the entry is accepted, \"version\" for the 422 `entry <contentID>: a policy ID's version is 1`, and \"policyID\" for the 422 `entry <contentID> is not its recording's policy ID`; an entry with both faults gets \"version\", which is checked first. Other contentIDs, such as `rec-…`, are not compared with the policy. Every `policyUUID` here is a Policy ID: what a client does with a recording that has none is not part of the shared rule.",
+  "shapes": [
+   {
+    "name": "lowercase",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "uuidShaped": true
+   },
+   {
+    "name": "uppercase",
+    "text": "6A1D2C3B-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "uuidShaped": true
+   },
+   {
+    "name": "mixed case",
+    "text": "6a1d2c3b-4E5F-4a6b-8C7D-9e0f1a2b3c4d",
+    "uuidShaped": true
+   },
+   {
+    "name": "nil uuid",
+    "text": "00000000-0000-0000-0000-000000000000",
+    "uuidShaped": true
+   },
+   {
+    "name": "rec- id",
+    "text": "rec-2b9c4f1e0d8a4c7f9e1d3b5a6c8f0e2d",
+    "uuidShaped": false
+   },
+   {
+    "name": "no hyphens",
+    "text": "6a1d2c3b4e5f4a6b8c7d9e0f1a2b3c4d",
+    "uuidShaped": false
+   },
+   {
+    "name": "35 bytes",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4",
+    "uuidShaped": false
+   },
+   {
+    "name": "37 bytes",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d0",
+    "uuidShaped": false
+   },
+   {
+    "name": "braced",
+    "text": "{6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d}",
+    "uuidShaped": false
+   },
+   {
+    "name": "urn:uuid:",
+    "text": "urn:uuid:6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "uuidShaped": false
+   },
+   {
+    "name": "non-hex digit",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4g",
+    "uuidShaped": false
+   },
+   {
+    "name": "underscore for a hyphen",
+    "text": "6a1d2c3b_4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "uuidShaped": false
+   },
+   {
+    "name": "hyphen moved",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d9e0f1a2b-3c4d",
+    "uuidShaped": false
+   },
+   {
+    "name": "leading space",
+    "text": " a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "uuidShaped": false
+   },
+   {
+    "name": "fullwidth digit",
+    "text": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4４",
+    "uuidShaped": false
+   }
+  ],
+  "publish": [
+   {
+    "name": "its recording's Policy ID at version 1",
+    "contentID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "version": 1,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": null
+   },
+   {
+    "name": "an upper-case manifest uuid",
+    "contentID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "version": 1,
+    "policyUUID": "6A1D2C3B-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "refusal": null
+   },
+   {
+    "name": "its recording's Policy ID at version 2",
+    "contentID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "version": 2,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": "version"
+   },
+   {
+    "name": "the upper-case form of its recording's Policy ID",
+    "contentID": "6A1D2C3B-4E5F-4A6B-8C7D-9E0F1A2B3C4D",
+    "version": 1,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": "policyID"
+   },
+   {
+    "name": "another Policy ID",
+    "contentID": "2b9c4f1e-0d8a-4c7f-9e1d-3b5a6c8f0e2d",
+    "version": 1,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": "policyID"
+   },
+   {
+    "name": "another Policy ID at version 2",
+    "contentID": "2b9c4f1e-0d8a-4c7f-9e1d-3b5a6c8f0e2d",
+    "version": 2,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": "version"
+   },
+   {
+    "name": "a rec- id at version 1",
+    "contentID": "rec-2b9c4f1e0d8a4c7f9e1d3b5a6c8f0e2d",
+    "version": 1,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": null
+   },
+   {
+    "name": "a rec- id at version 3",
+    "contentID": "rec-2b9c4f1e0d8a4c7f9e1d3b5a6c8f0e2d",
+    "version": 3,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": null
+   },
+   {
+    "name": "a 32-hex-digit id at version 2",
+    "contentID": "6a1d2c3b4e5f4a6b8c7d9e0f1a2b3c4d",
+    "version": 2,
+    "policyUUID": "6a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "refusal": null
+   }
+  ]
+ }
 }

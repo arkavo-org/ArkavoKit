@@ -20,16 +20,77 @@ struct CatalogVectorTests {
 
     struct File: Decodable {
         let vectors: [Vector]
+        let uuidShapedContentIDs: PolicyIDVectors
     }
 
-    static let vectors: [Vector] = {
+    /// The `uuidShapedContentIDs` section: which strings are UUID-shaped, and how the node answers an entry listing a
+    /// contentID at a version for a recording whose manifest uuid is `policyUUID`.
+    struct PolicyIDVectors: Decodable {
+        struct Shape: Decodable, CustomTestStringConvertible {
+            let name: String
+            let text: String
+            let uuidShaped: Bool
+            var testDescription: String { name }
+        }
+
+        struct Publish: Decodable, CustomTestStringConvertible {
+            let name: String
+            let contentID: String
+            let version: UInt64
+            let policyUUID: String
+            /// Nil when accepted; `version` or `policyID` for the node's two 422s.
+            let refusal: String?
+            var testDescription: String { name }
+        }
+
+        let shapes: [Shape]
+        let publish: [Publish]
+    }
+
+    static let file: File? = {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Vectors/catalog-vectors.json")
-        guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(File.self, from: data) else {
-            return []
-        }
-        return file.vectors
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(File.self, from: data)
     }()
+
+    static let vectors: [Vector] = file?.vectors ?? []
+    static let policyIDShapes = file?.uuidShapedContentIDs.shapes ?? []
+    static let policyIDPublishes = file?.uuidShapedContentIDs.publish ?? []
+
+    @Test func thePolicyIDVectorsLoad() {
+        #expect(Self.policyIDShapes.contains { $0.uuidShaped } && Self.policyIDShapes.contains { !$0.uuidShaped })
+        #expect(Set(Self.policyIDPublishes.map(\.refusal)) == [nil, "version", "policyID"])
+    }
+
+    @Test(arguments: policyIDShapes)
+    func aContentIDIsUUIDShapedExactlyWhenTheVectorSays(_ shape: PolicyIDVectors.Shape) {
+        #expect(CatalogField.isUUIDShaped(shape.text) == shape.uuidShaped)
+    }
+
+    /// Each case through what a publish reads: the recording's manifest, whose Policy ID `CatalogTDFManifest` lowercases,
+    /// then the entry rule.
+    @Test(arguments: policyIDPublishes)
+    func anEntryIsRefusedExactlyAsTheNodeRefusesIt(_ vector: PolicyIDVectors.Publish) throws {
+        let policy = try JSONSerialization.data(withJSONObject: ["uuid": vector.policyUUID, "body": [String: Any]()])
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "encryptionInformation": ["policy": policy.base64EncodedString(), "keyAccess": [Any]()] as [String: Any],
+        ])
+        let recordingPolicyID = try #require(CatalogTDFManifest(manifestJSON: manifest)?.policyID)
+        let refusal: String?
+        do {
+            try CatalogPublicationCheck.check(contentID: vector.contentID, version: vector.version,
+                                              recordingPolicyID: recordingPolicyID, index: 0)
+            refusal = nil
+        } catch .policyIDVersion(0) {
+            refusal = "version"
+        } catch .contentIDNotPolicyID(0) {
+            refusal = "policyID"
+        } catch {
+            refusal = "\(error)"
+        }
+        #expect(refusal == vector.refusal)
+    }
 
     @Test func theVectorsLoad() {
         #expect(Self.vectors.count > 100)
