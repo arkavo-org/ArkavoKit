@@ -986,7 +986,8 @@ final class RegistrationRecoveryTests: XCTestCase {
 
         let result = try await check(attempt)
 
-        XCTAssertEqual(result, .inconclusive(reason: .notFinalYet, retryAfter: clock.now))
+        // Not now: until the records can be read, checking again can't tell more.
+        XCTAssertEqual(result, .inconclusive(reason: .notFinalYet, retryAfter: clock.now.addingTimeInterval(ArkavoClient.unreadableRecordsWait)))
         XCTAssertTrue(reported.isEmpty)
         store.unconfirmedUnreadable = false
         XCTAssertNotNil(try pending())

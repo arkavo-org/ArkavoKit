@@ -113,7 +113,9 @@ public enum RegistrationCheck: Equatable, Sendable {
         public static let pending = InconclusiveReason("pending")
         /// identity has no account for the passkey yet, but its "no such account" isn't final. Either the
         /// registration's time hasn't come (`PendingRegistration.finalAfter`, later when `identityCreated`)
-        /// or the device's records couldn't be read to tell, for instance while it is locked.
+        /// or the device's records couldn't be read to tell, for instance while it is locked. In that
+        /// last case `retryAfter` is `ArkavoClient.unreadableRecordsWait` away, not now: checking again at
+        /// once can't tell more.
         public static let notFinalYet = InconclusiveReason("notFinalYet")
         /// The device's passkey sheet failed rather than being closed, or answered with another passkey.
         /// Nothing was sent to identity for the registration's passkey.
@@ -132,6 +134,8 @@ final class RegistrationSignInAnswer {
     var reportedUnknownPasskey = false
     /// Why identity's refusal leaves the registration pending, when it said so.
     var inconclusiveReason: RegistrationCheck.InconclusiveReason?
+    /// The device's records couldn't be read when identity's "no such account" came.
+    var recordsUnreadable = false
 }
 
 /// What identity's answer to `POST /register` says about the account.
@@ -431,8 +435,12 @@ extension ArkavoClient {
             throw error
         } catch {
             if answer.reportedUnknownPasskey { return .noAccount }
+            var retryAfter = unconfirmedRetryAfter(credentialID)
+            if answer.recordsUnreadable {
+                retryAfter = max(retryAfter, passkeySessions.now().addingTimeInterval(Self.unreadableRecordsWait))
+            }
             return .inconclusive(reason: answer.inconclusiveReason ?? Self.inconclusiveReason(of: error),
-                                 retryAfter: unconfirmedRetryAfter(credentialID))
+                                 retryAfter: retryAfter)
         }
         return .confirmed(try await signedInUnconfirmed(credentialID, reply).0)
     }
@@ -445,6 +453,10 @@ extension ArkavoClient {
         if error is ASAuthorizationError { return .passkeySheetFailed }
         return .identityError
     }
+
+    /// How long `checkRegistration(_:)` asks an app to wait when the device's records couldn't be read at
+    /// identity's "no such account": the records, not identity, decide, so an immediate check can't tell more.
+    public nonisolated static let unreadableRecordsWait: TimeInterval = 30
 
     /// The `URLError` codes for a request that got no answer: no connection, a lost or timed-out one, or a
     /// secure connection that couldn't be made (a captive portal's, for one). Others, such as a malformed
@@ -525,6 +537,7 @@ extension ArkavoClient {
         case .unreadable:
             print("ArkavoClient: unknown passkey, but unconfirmed registrations can't be read; not reported")
             answer?.inconclusiveReason = .notFinalYet
+            answer?.recordsUnreadable = true
             throw ArkavoError.unknownPasskey
         case .none:
             break
