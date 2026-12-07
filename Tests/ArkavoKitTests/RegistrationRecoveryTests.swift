@@ -1019,7 +1019,6 @@ final class RegistrationRecoveryTests: XCTestCase {
             ("another 404", [Self.signInOptions, .status(404, "Not Found")], nil),
             ("no token", [Self.signInOptions, .status(200, #"{"handle":"alice"}"#)], nil),
             ("malformed response", [Self.signInOptions, .failure(URLError(.badServerResponse))], nil),
-            ("sheet failed", [Self.signInOptions], ASAuthorizationError(.failed)),
         ]
         for (label, outcomes, sheetError) in cases {
             let attempt = try pendingAttempt()
@@ -1040,9 +1039,10 @@ final class RegistrationRecoveryTests: XCTestCase {
         }
         for error: Error in [URLError(.badServerResponse), URLError(.cancelled), URLError(.cannotDecodeContentData),
                              ArkavoError.invalidResponse, ArkavoError.authenticationFailed("Invalid response from server"),
-                             ASAuthorizationError(.failed), CancellationError()] {
+                             CancellationError()] {
             XCTAssertEqual(ArkavoClient.inconclusiveReason(of: error), .identityError, "\(error)")
         }
+        XCTAssertEqual(ArkavoClient.inconclusiveReason(of: ASAuthorizationError(.failed)), .passkeySheetFailed)
     }
 
     func testACheckPassesAClosedSheetOnAndKeepsTheRegistration() async throws {
@@ -1075,8 +1075,69 @@ final class RegistrationRecoveryTests: XCTestCase {
     }
 
     func testTheReasonsAreDistinctAndNamed() {
-        let reasons: [RegistrationCheck.InconclusiveReason] = [.unreachable, .pending, .notFinalYet, .identityError]
-        XCTAssertEqual(Set(reasons).count, 4)
-        XCTAssertEqual(reasons.map(\.description), ["unreachable", "pending", "notFinalYet", "identityError"])
+        let reasons: [RegistrationCheck.InconclusiveReason] = [.unreachable, .pending, .notFinalYet, .passkeySheetFailed, .identityError]
+        XCTAssertEqual(Set(reasons).count, 5)
+        XCTAssertEqual(reasons.map(\.description), ["unreachable", "pending", "notFinalYet", "passkeySheetFailed", "identityError"])
+    }
+
+    /// The device's own failure is never put down to identity: nothing is sent for the passkey.
+    func testAFailedSheetOrAnotherPasskeyIsPasskeySheetFailed() async throws {
+        for (label, answer) in [
+            ("sheet failed", Result<Data, Error>.failure(ASAuthorizationError(.failed))),
+            ("not handled", .failure(ASAuthorizationError(.notHandled))),
+            ("another passkey", .success(ScriptedRegistrations.credentialID(2))),
+        ] {
+            let attempt = try pendingAttempt()
+            script([Self.signInOptions])
+            signInAnswers = [answer]
+
+            let result = try await check(attempt)
+
+            XCTAssertEqual(result, .inconclusive(reason: .passkeySheetFailed, retryAfter: attempt.retryAfter), label)
+            XCTAssertEqual(http.requests.map(\.url?.path), ["/authenticate"], label)
+            XCTAssertNotNil(try pending(), label)
+        }
+        XCTAssertTrue(reported.isEmpty)
+    }
+
+    /// A long `Retry-After` keeps the passkey that long, but the wait handed out is at most five minutes.
+    func testAnInconclusiveWaitIsCappedAtFiveMinutes() async throws {
+        let attempt = try pendingAttempt()
+        script([Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "3600"])])
+
+        let result = try await check(attempt)
+
+        XCTAssertEqual(result, .inconclusive(reason: .pending, retryAfter: clock.now.addingTimeInterval(ArkavoClient.maxReportedRetryWait)))
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(3600))
+    }
+
+    func testACheckThatOpensASessionReturnsItsFirstRenewal() async throws {
+        let attempt = try pendingAttempt()
+        let opened = #"{"sessionId":"0f0e0d0c-0b0a-8908-8706-050403020100","credential":"1.Zmlyc3Q","sessionExpiresAt":1790086400,"idleTimeoutSeconds":3960}"#
+        let renewed = #"{"token":"renewed-token","expiresAt":1790003600,"credential":"2.c2Vjb25k","sessionExpiresAt":1790086400}"#
+        script([Self.signInOptions, Self.signedIn, .status(201, opened), .status(200, renewed)])
+
+        let result = try await check(attempt)
+
+        let registration = Registration(account: Self.account, token: "renewed-token",
+                                        expiresAt: Date(timeIntervalSince1970: 1_790_003_600), handle: "alice")
+        XCTAssertEqual(result, .confirmed(registration))
+        XCTAssertTrue(registration.hasSession)
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.signInPaths + ["/session", "/session/refresh"])
+    }
+
+    /// The case identity's contract rules out throws as `confirmRegistration(_:)` does: the account exists.
+    func testASignInTokenNamingNoAccountThrowsAsConfirmDoes() async throws {
+        let attempt = try pendingAttempt()
+        let unnamed = TestCWT.token(sub: "not-a-uuid", cti: [9])
+        script([Self.signInOptions, .status(200, #"{"token":"\#(unnamed)","handle":"alice"}"#)])
+
+        do {
+            _ = try await check(attempt)
+            XCTFail("expected authenticationFailed")
+        } catch let ArkavoError.authenticationFailed(text) {
+            XCTAssertEqual(text, ArkavoClient.signInTokenNamesNoAccount)
+        }
+        XCTAssertTrue(reported.isEmpty)
     }
 }

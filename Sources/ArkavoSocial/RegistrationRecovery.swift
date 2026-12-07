@@ -97,7 +97,8 @@ public enum RegistrationCheck: Equatable, Sendable {
     case inconclusive(reason: InconclusiveReason, retryAfter: Date)
 
     /// Why a check couldn't tell. Compare it with the static values. More may be added, so a `switch`
-    /// over it needs a `default`. ArkavoKit has no wording for any of them; captions are the app's.
+    /// over it needs a `default`: treat a reason the app doesn't know as inconclusive, with its general
+    /// caption. ArkavoKit has no wording for any of them; captions are the app's.
     public struct InconclusiveReason: Hashable, Sendable, CustomStringConvertible {
         public let description: String
 
@@ -114,8 +115,11 @@ public enum RegistrationCheck: Equatable, Sendable {
         /// registration's time hasn't come (`PendingRegistration.finalAfter`, later when `identityCreated`)
         /// or the device's records couldn't be read to tell, for instance while it is locked.
         public static let notFinalYet = InconclusiveReason("notFinalYet")
+        /// The device's passkey sheet failed rather than being closed, or answered with another passkey.
+        /// Nothing was sent to identity for the registration's passkey.
+        public static let passkeySheetFailed = InconclusiveReason("passkeySheetFailed")
         /// identity answered anything else, including a 5xx other than `registration_pending`. Also
-        /// any failure ArkavoKit can't classify, such as a passkey sheet that failed rather than closed.
+        /// any other failure ArkavoKit can't classify.
         public static let identityError = InconclusiveReason("identityError")
     }
 }
@@ -402,7 +406,10 @@ extension ArkavoClient {
     }
 
     /// `confirmRegistration(_:)`, answering with what it found and, when it couldn't tell, why. The sheet
-    /// and the requests are the same, and so is what happens to the registration and its passkey.
+    /// and the requests are the same, and so is what happens to the registration and its passkey. One
+    /// answer differs: identity's final "no such account" while the device's records can't be read
+    /// reports nothing, so it is `.inconclusive(.notFinalYet)` here, where `confirmRegistration(_:)`
+    /// throws `unknownPasskey`.
     ///
     /// - Returns: `.confirmed` with the account, ending signed in like `registerAccount`; `.noAccount`
     ///   once identity says finally that the account was never created (the passkey already reported to
@@ -430,11 +437,13 @@ extension ArkavoClient {
         return .confirmed(try await signedInUnconfirmed(credentialID, reply).0)
     }
 
-    /// Why a check's sign-in that ended in `error` couldn't tell, when identity's answer didn't say:
-    /// `unreachable` only for a failure that means no answer came; anything else is `identityError`.
+    /// Why a check's sign-in that ended in `error` couldn't tell, when neither identity's answer nor the
+    /// sheet said: `unreachable` only for a failure that means no answer came, `passkeySheetFailed` for
+    /// the sheet's own error, and anything else `identityError`.
     nonisolated static func inconclusiveReason(of error: Error) -> RegistrationCheck.InconclusiveReason {
-        guard let error = error as? URLError, noAnswerCodes.contains(error.code) else { return .identityError }
-        return .unreachable
+        if let error = error as? URLError, noAnswerCodes.contains(error.code) { return .unreachable }
+        if error is ASAuthorizationError { return .passkeySheetFailed }
+        return .identityError
     }
 
     /// The `URLError` codes for a request that got no answer: no connection, a lost or timed-out one, or a

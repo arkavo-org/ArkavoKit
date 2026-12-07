@@ -1495,8 +1495,15 @@ public final class ArkavoClient: NSObject {
             challenge: challenge,
             allowCredentialIDs: onlyCredential.map { [$0.base64URLEncodedString()] } ?? options.publicKey.publicKeyCredentialIDs
         )
-        let assertion = try await assertionProvider(assertionRequest)
+        let assertion: PasskeyAssertion
+        do {
+            assertion = try await assertionProvider(assertionRequest)
+        } catch {
+            answer?.inconclusiveReason = .passkeySheetFailed
+            throw error
+        }
         if let onlyCredential, assertion.credentialID != onlyCredential {
+            answer?.inconclusiveReason = .passkeySheetFailed
             throw ArkavoError.authenticationFailed("Another passkey answered")
         }
 
