@@ -74,14 +74,19 @@ public actor NTDFStreamingManager {
     /// Every collection, the first and each rotation's, gets its own lowercase Policy ID minted here; a template's own
     /// `uuid` is never sent.
     ///
-    /// Throws `collectionCreationFailed` for a template this can't stamp: not a JSON object, or one with neither `uuid`
-    /// nor `body`. Sent as written, it would carry no Policy ID, or another one than this reports.
+    /// Throws `collectionCreationFailed` for a template this can't stamp: not a JSON object, one with neither `uuid`
+    /// nor `body`, or one with another spelling of `uuid` (`UUID`, `Uuid`…). Sent as written, it would carry no Policy
+    /// ID, or another one than this reports.
     static func buildPolicyData(from template: Data?,
                                 freshUUID: String = UUID().uuidString.lowercased()) throws -> (data: Data, uuid: String) {
         if let template, !template.isEmpty {
             guard var jsonObject = (try? JSONSerialization.jsonObject(with: template)) as? [String: Any],
                   jsonObject["uuid"] != nil || jsonObject["body"] != nil else {
                 throw NTDFStreamingError.collectionCreationFailed("The policy is not a JSON policy object")
+            }
+            // Another spelling of `uuid` would be sent beside the fresh one.
+            guard !jsonObject.keys.contains(where: { $0 != "uuid" && $0.count == 4 && $0.lowercased() == "uuid" && $0.allSatisfy(\.isASCII) }) else {
+                throw NTDFStreamingError.collectionCreationFailed("The policy has another spelling of uuid")
             }
             jsonObject["uuid"] = freshUUID
             guard let reencoded = try? JSONSerialization.data(withJSONObject: jsonObject) else {

@@ -409,7 +409,8 @@ final class StreamingAuditFixesTests: XCTestCase {
 
     /// A template that can't carry the fresh Policy ID is refused, never sent as written with another ID reported.
     func testNTDFPolicyTemplateThatCantBeStampedIsRefused() {
-        for template in ["not json", "[1,2]", #"{"name":"x"}"#, "\"uuid\""] {
+        for template in ["not json", "[1,2]", #"{"name":"x"}"#, "\"uuid\"",
+                         #"{"uuid":"u","UUID":"v","body":{}}"#, #"{"Uuid":"v","body":{}}"#] {
             XCTAssertThrowsError(try NTDFStreamingManager.buildPolicyData(from: Data(template.utf8)), template) { error in
                 guard case NTDFStreamingError.collectionCreationFailed = error else {
                     return XCTFail("\(template): \(error)")

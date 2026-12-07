@@ -36,12 +36,14 @@ public struct CatalogTDFManifest: Sendable, Equatable, CustomStringConvertible, 
     }
 
     /// Nil unless `manifestJSON` is one strict JSON object with a base64 JSON-object policy and a `keyAccess` array whose
-    /// objects all have a string `url`.
+    /// objects all have a string `url`. A strict object repeats no member name; the policy also has no member that is
+    /// another spelling of `uuid` (`isOtherSpellingOfUUID`).
     public init?(manifestJSON: Data) {
         guard let manifest = StrictJSON.parse(manifestJSON)?.object,
               let information = manifest["encryptionInformation"]?.object,
               let encoded = information["policy"]?.string, let decoded = Data(base64Encoded: encoded),
               let policy = StrictJSON.parse(decoded)?.object,
+              !policy.keys.contains(where: { Self.isOtherSpellingOfUUID($0.bytes) }),
               let keyAccess = information["keyAccess"]?.array else { return nil }
         var kasURLs = Set<String>()
         var kasURLBytes = Set<[UInt8]>()
@@ -54,6 +56,13 @@ public struct CatalogTDFManifest: Sendable, Equatable, CustomStringConvertible, 
         self.policy = policy
         self.kasURLs = kasURLs
         self.kasURLBytes = kasURLBytes
+    }
+
+    /// Whether a policy member name spells `uuid` in another case: a reader matching names without regard to case
+    /// could take it for the Policy ID.
+    static func isOtherSpellingOfUUID(_ name: [UInt8]) -> Bool {
+        name.count == 4 && name != Array("uuid".utf8)
+            && name.map { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) ? $0 | 0x20 : $0 } == Array("uuid".utf8)
     }
 
     public var description: String { "TDF manifest" }

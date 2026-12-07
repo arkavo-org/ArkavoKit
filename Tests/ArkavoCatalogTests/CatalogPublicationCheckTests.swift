@@ -157,6 +157,25 @@ struct CatalogPublicationCheckTests {
         #expect(CatalogTDFManifest(manifestJSON: Data(#"{"encryptionInformation":{"policy":"\#(policy)","keyAccess":[]}}"#.utf8)) != nil)
     }
 
+    /// A policy every reader reads the same way: no member repeated in any object, and no other spelling of `uuid`.
+    @Test func anAmbiguousPolicyIsUnreadable() {
+        func manifest(_ policy: String) -> CatalogTDFManifest? {
+            let encoded = Data(policy.utf8).base64EncodedString()
+            return CatalogTDFManifest(manifestJSON: Data(#"{"encryptionInformation":{"policy":"\#(encoded)","keyAccess":[]}}"#.utf8))
+        }
+        let a = Self.id(0xA), b = Self.id(0xB)
+        #expect(manifest(#"{"uuid":"\#(a)","uuid":"\#(b)"}"#) == nil)
+        #expect(manifest(#"{"uuid":"\#(a)","body":{"dissem":[],"dissem":["x"]}}"#) == nil)
+        for variant in ["UUID", "Uuid", "uUiD"] {
+            #expect(manifest(#"{"uuid":"\#(a)","\#(variant)":"\#(b)"}"#) == nil)
+            #expect(manifest(#"{"\#(variant)":"\#(b)","uuid":"\#(a)"}"#) == nil)
+            #expect(manifest(#"{"\#(variant)":"\#(b)","body":{}}"#) == nil)
+        }
+        // Below the top, and names that only resemble it, are not the Policy ID.
+        let nested = manifest(#"{"uuid":"\#(a)","body":{"UUID":"x","dataAttributes":[{"Uuid":1}]},"uuids":[],"uid":0}"#)
+        #expect(nested?.policyID == a)
+    }
+
     @Test func aManifestPrintsNothingOfItsPolicy() {
         let manifest = Self.read(Self.manifest(Self.metadataPolicy()))
         #expect(String(describing: manifest) == "TDF manifest")
