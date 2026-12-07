@@ -896,4 +896,187 @@ final class RegistrationRecoveryTests: XCTestCase {
             XCTFail("wrong error: \(error)")
         }
     }
+
+    // MARK: - 0.35.0: checkRegistration(_:) says why it couldn't tell
+
+    /// This app's attempt, pending until 90 s from now; what `pendingRegistration()` describes.
+    func pendingAttempt(created: Bool = false) throws -> PendingRegistration {
+        store.unconfirmed = [UnconfirmedRegistration(
+            credentialID: ScriptedRegistrations.credentialID(1), notBefore: clock.now.addingTimeInterval(90), created: created,
+            handle: "alice", startedAt: clock.now, app: Self.thisApp
+        )]
+        return try XCTUnwrap(pending())
+    }
+
+    func check(_ attempt: PendingRegistration) async throws -> RegistrationCheck {
+        try await client.checkRegistration(attempt)
+    }
+
+    func testACheckThatFindsTheAccountReturnsWhatConfirmRegistrationReturns() async throws {
+        let attempt = try pendingAttempt()
+        clock.now = attempt.retryAfter
+        script(Self.recovered)
+
+        let result = try await check(attempt)
+
+        XCTAssertEqual(result, .confirmed(Registration(account: Self.account, token: nil, expiresAt: nil, handle: "alice")))
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.signInPaths + ["/session"])
+        XCTAssertEqual(signInRequests.map { $0.allowedCredentials.map(\.credentialID) }, [[ScriptedRegistrations.credentialID(1)]])
+        XCTAssertTrue(reported.isEmpty)
+        XCTAssertNil(try pending())
+    }
+
+    /// `.noAccount` only once the passkey has been reported, and the registration forgotten.
+    func testAFinalNoSuchAccountIsNoAccountWithThePasskeyAlreadyReported() async throws {
+        let attempt = try pendingAttempt()
+        clock.now = attempt.finalAfter
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        let result = try await check(attempt)
+
+        XCTAssertEqual(result, .noAccount)
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertNil(try pending())
+    }
+
+    func testIdentitysPendingAnswerIsPending() async throws {
+        let attempt = try pendingAttempt()
+        clock.now = attempt.retryAfter
+        script([Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "60"])])
+
+        let result = try await check(attempt)
+
+        XCTAssertEqual(result, .inconclusive(reason: .pending, retryAfter: clock.now.addingTimeInterval(60)))
+        XCTAssertTrue(reported.isEmpty)
+        XCTAssertEqual(try pending()?.retryAfter, clock.now.addingTimeInterval(60))
+    }
+
+    /// A "no such account" before the registration's time, or within the day after identity said it
+    /// created the account, is not final yet; nothing is reported.
+    func testANoSuchAccountBeforeItsTimeIsNotFinalYet() async throws {
+        let attempt = try pendingAttempt()
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        let early = try await check(attempt)
+
+        XCTAssertEqual(early, .inconclusive(reason: .notFinalYet, retryAfter: attempt.retryAfter))
+
+        let created = try pendingAttempt(created: true)
+        clock.now = created.finalAfter.addingTimeInterval(-1)
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        let afterCreated = try await check(created)
+
+        XCTAssertEqual(afterCreated, .inconclusive(reason: .notFinalYet, retryAfter: clock.now))
+        XCTAssertTrue(reported.isEmpty)
+        XCTAssertNotNil(try pending())
+    }
+
+    /// Records that can't be read when identity's "no such account" comes leave it undecided: nothing
+    /// is reported, so it is never `.noAccount`.
+    func testAnUnreadableKeychainAtTheAnswerIsNotFinalYetAndReportsNothing() async throws {
+        let attempt = try pendingAttempt()
+        clock.now = attempt.finalAfter
+        script([Self.signInOptions, Self.unknownPasskey])
+        let scripted = http.perform
+        client.httpData = { [unowned self] request in
+            if request.httpMethod == "POST" { store.unconfirmedUnreadable = true }
+            return try await scripted(request)
+        }
+
+        let result = try await check(attempt)
+
+        XCTAssertEqual(result, .inconclusive(reason: .notFinalYet, retryAfter: clock.now))
+        XCTAssertTrue(reported.isEmpty)
+        store.unconfirmedUnreadable = false
+        XCTAssertNotNil(try pending())
+    }
+
+    /// No answer from identity, before the sheet or after it (a lost reply), is unreachable.
+    func testNoAnswerFromIdentityIsUnreachable() async throws {
+        for (label, outcomes) in [
+            ("offline at the start", [ScriptedHTTP.Outcome.failure(URLError(.notConnectedToInternet))]),
+            ("finish timed out", [Self.signInOptions, .failure(URLError(.timedOut))]),
+            ("connection lost", [Self.signInOptions, .failure(URLError(.networkConnectionLost))]),
+        ] {
+            let attempt = try pendingAttempt()
+            script(outcomes)
+
+            let result = try await check(attempt)
+
+            XCTAssertEqual(result, .inconclusive(reason: .unreachable, retryAfter: attempt.retryAfter), label)
+        }
+        XCTAssertTrue(reported.isEmpty)
+    }
+
+    /// Anything identity answered, and anything the kit can't classify, is identityError, never unreachable.
+    func testEveryOtherAnswerIsIdentityError() async throws {
+        let cases: [(String, [ScriptedHTTP.Outcome], Error?)] = [
+            ("start refused", [.status(500, "Internal Server Error")], nil),
+            ("unusable options", [.status(200, "{}")], nil),
+            ("finish 500", [Self.signInOptions, .status(500, "Internal Server Error")], nil),
+            ("503 without registration_pending", [Self.signInOptions, .answer(503, "Service Unavailable", headers: ["Retry-After": "5"])], nil),
+            ("another 404", [Self.signInOptions, .status(404, "Not Found")], nil),
+            ("no token", [Self.signInOptions, .status(200, #"{"handle":"alice"}"#)], nil),
+            ("malformed response", [Self.signInOptions, .failure(URLError(.badServerResponse))], nil),
+            ("sheet failed", [Self.signInOptions], ASAuthorizationError(.failed)),
+        ]
+        for (label, outcomes, sheetError) in cases {
+            let attempt = try pendingAttempt()
+            script(outcomes)
+            signInAnswers = sheetError.map { [.failure($0)] } ?? []
+
+            let result = try await check(attempt)
+
+            XCTAssertEqual(result, .inconclusive(reason: .identityError, retryAfter: attempt.retryAfter), label)
+            XCTAssertNotNil(try pending(), label)
+        }
+        XCTAssertTrue(reported.isEmpty)
+    }
+
+    func testUnreachableMeansOnlyThatNoAnswerCame() {
+        for code in ArkavoClient.noAnswerCodes {
+            XCTAssertEqual(ArkavoClient.inconclusiveReason(of: URLError(code)), .unreachable, "\(code)")
+        }
+        for error: Error in [URLError(.badServerResponse), URLError(.cancelled), URLError(.cannotDecodeContentData),
+                             ArkavoError.invalidResponse, ArkavoError.authenticationFailed("Invalid response from server"),
+                             ASAuthorizationError(.failed), CancellationError()] {
+            XCTAssertEqual(ArkavoClient.inconclusiveReason(of: error), .identityError, "\(error)")
+        }
+    }
+
+    func testACheckPassesAClosedSheetOnAndKeepsTheRegistration() async throws {
+        let attempt = try pendingAttempt()
+        script([Self.signInOptions])
+        signInAnswers = [.failure(ASAuthorizationError(.canceled))]
+
+        do {
+            _ = try await check(attempt)
+            XCTFail("expected the sheet's error")
+        } catch let error as ASAuthorizationError {
+            XCTAssertEqual(error.code, .canceled)
+        }
+        XCTAssertTrue(reported.isEmpty)
+        XCTAssertEqual(try pending(), attempt)
+    }
+
+    func testCheckingARegistrationNoLongerPendingIsAnInvalidState() async throws {
+        let attempt = try pendingAttempt()
+        store.unconfirmed = []
+
+        do {
+            _ = try await check(attempt)
+            XCTFail("expected invalidState")
+        } catch ArkavoError.invalidState {
+            // expected
+        }
+        XCTAssertTrue(signInRequests.isEmpty)
+        XCTAssertTrue(http.requests.isEmpty)
+    }
+
+    func testTheReasonsAreDistinctAndNamed() {
+        let reasons: [RegistrationCheck.InconclusiveReason] = [.unreachable, .pending, .notFinalYet, .identityError]
+        XCTAssertEqual(Set(reasons).count, 4)
+        XCTAssertEqual(reasons.map(\.description), ["unreachable", "pending", "notFinalYet", "identityError"])
+    }
 }
