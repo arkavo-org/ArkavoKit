@@ -491,6 +491,20 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertTrue(reporter.unknown.isEmpty)
     }
 
+    /// A keychain that can't be read is never written over: the windows it holds for other passkeys stay.
+    func testAnUnreadableKeychainKeepsOtherPasskeysWindows() async {
+        let other = UnconfirmedRegistration(credentialID: Data([0x77]), notBefore: clock.now.addingTimeInterval(60), created: false)
+        store.unconfirmed = [other]
+        store.unconfirmedUnreadable = true
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+
+        store.unconfirmedUnreadable = false
+        XCTAssertEqual(store.unconfirmed, [other])
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
     /// identity looked the passkey up after the finish was sent, so that is when the window is judged:
     /// sent a second before the mark and answered after it, the 404 is not final.
     func testTheWindowIsJudgedWhenTheSignInsFinishWasSent() async {

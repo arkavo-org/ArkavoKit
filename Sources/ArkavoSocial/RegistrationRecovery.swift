@@ -122,7 +122,10 @@ extension ArkavoClient {
             Array((records.filter { $0.credentialID != record.credentialID } + [record]).suffix(8))
         }
         unconfirmedInMemory = replacing(unconfirmedInMemory)
-        credentialStore.saveUnconfirmedRegistrations(replacing(credentialStore.unconfirmedRegistrations() ?? []))
+        // Records that can't be read are left as they are: writing over them would end other
+        // passkeys' windows early. This client still holds `record`.
+        guard let stored = credentialStore.unconfirmedRegistrations() else { return }
+        credentialStore.saveUnconfirmedRegistrations(replacing(stored))
     }
 
     func forgetUnconfirmed(_ credentialID: Data) {
