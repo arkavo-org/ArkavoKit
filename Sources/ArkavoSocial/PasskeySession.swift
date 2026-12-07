@@ -34,15 +34,36 @@ public struct Registration: Sendable, Equatable {
     public let token: String?
     /// When `token` expires.
     public let expiresAt: Date?
+    /// The account's name: the one the registration asked for, or, when a sign-in confirmed the
+    /// registration, the one identity's sign-in gave. ArkavoKit always sets it from 0.33.0.
+    public let handle: String?
 
     /// Whether the registration opened this app's passkey session. When false, ask for a passkey
     /// sign-in before anything that needs a session.
     public var hasSession: Bool { token != nil }
 
     public init(account: UUID, token: String?, expiresAt: Date?) {
+        self.init(account: account, token: token, expiresAt: expiresAt, handle: nil)
+    }
+
+    public init(account: UUID, token: String?, expiresAt: Date?, handle: String?) {
         self.account = account
         self.token = token
         self.expiresAt = expiresAt
+        self.handle = handle
+    }
+}
+
+/// `renewSession(expecting:)` refused: this app's passkey session isn't the expected account's. Nothing
+/// was sent, and the session is unchanged. Don't write a token for `expected`; when `sessionAccount` is
+/// nil, there is no session.
+public struct PasskeySessionAccountMismatch: Error, Equatable, Sendable {
+    public let expected: UUID
+    public let sessionAccount: UUID?
+
+    public init(expected: UUID, sessionAccount: UUID?) {
+        self.expected = expected
+        self.sessionAccount = sessionAccount
     }
 }
 
@@ -735,6 +756,30 @@ public extension ArkavoClient {
     ///   device key's signing error: the session is unchanged.
     func renewSession() async throws -> RenewedSession {
         try await passkeySessions.renew(via: passkeySessionEndpoint)
+    }
+
+    /// `renewSession()`, only when this app's passkey session is `account`'s: pass the account the
+    /// stored auth token names (`account(ofAuthToken:)`), so a renewed token is never written over
+    /// another account's. The shared token can come to name another account through another Arkavo app.
+    ///
+    /// The token it returns always names `account`: the renewed token's own account is checked too,
+    /// since another session operation (a sign-in, a sign-out) can run between the first check and the
+    /// renewal.
+    ///
+    /// - Throws: `PasskeySessionAccountMismatch` when the session is another account's or there is
+    ///   none, before any request; or, when the session changed while the renewal waited its turn, after
+    ///   it, and its token is dropped. Otherwise as `renewSession()`.
+    func renewSession(expecting account: UUID) async throws -> RenewedSession {
+        let sessionAccount = await passkeySessions.account()
+        guard sessionAccount == account else {
+            throw PasskeySessionAccountMismatch(expected: account, sessionAccount: sessionAccount)
+        }
+        let renewed = try await passkeySessions.renew(via: passkeySessionEndpoint)
+        let renewedAccount = CWTSubject.sub(fromToken: renewed.token).flatMap { UUID(uuidString: $0) }
+        guard renewedAccount == account else {
+            throw PasskeySessionAccountMismatch(expected: account, sessionAccount: renewedAccount)
+        }
+        return renewed
     }
 
     /// Signs this app's passkey session out and forgets it on this device,

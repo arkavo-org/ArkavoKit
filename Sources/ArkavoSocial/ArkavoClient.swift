@@ -198,6 +198,10 @@ public final class ArkavoClient: NSObject {
     /// a keychain that fails to save or read them never ends a passkey's window early.
     var unconfirmedInMemory: [UnconfirmedRegistration] = []
 
+    /// This app's bundle identifier, written into the registrations it leaves unconfirmed so it can tell
+    /// its own from another Arkavo app's (`PendingRegistration.isThisApp`).
+    var appIdentifier: String? = Bundle.main.bundleIdentifier
+
     /// App Attest for the registration preflight. A test installs a stub: none may make a real key, since
     /// a device's App Attest key budget can't be reset.
     var appAttester: any AppAttesting = LiveAppAttester()
@@ -1817,10 +1821,19 @@ public final class ArkavoClient: NSObject {
     /// `registrationUnconfirmed`; the passkey is kept, and `confirmRegistration()` finds out later.
     /// A registration identity refused before creating anything reports its passkey to the system,
     /// so the sheet stops offering a passkey that has no account.
+    ///
+    /// Cancelling the calling task never sends the registration twice, but it doesn't undo one identity
+    /// has accepted. Once identity has created the account, this still returns it, without a session.
+    /// The app must use that result even though it cancelled. If it drops it, the person has an account
+    /// the app doesn't know about. Registering again under the same name is refused (identity answers
+    /// 409); under another name it makes a second account. Cancelling while the registration is being
+    /// sent ends in `registrationUnconfirmed`, as a lost answer does. A passkey sheet stays up until the
+    /// person closes it.
     public func registerAccount(handle: String, did: String) async throws -> Registration {
         switch try await createAccount(handle: handle, did: did) {
         case let .registered(registrationToken, registeredAt):
-            return try await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt)
+            return try await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt,
+                                                handle: handle)
         case let .signedIn(registration, _):
             return registration
         }
@@ -1851,14 +1864,14 @@ public final class ArkavoClient: NSObject {
 
     /// What a registration comes to once identity has created the account: the session opened with
     /// `registrationToken` and renewed once (#108). `registeredAt` is when `POST /register` answered.
-    func finishRegistration(registrationToken: String, registeredAt: Date) async throws -> Registration {
+    func finishRegistration(registrationToken: String, registeredAt: Date, handle: String? = nil) async throws -> Registration {
         guard let sub = CWTSubject.sub(fromToken: registrationToken), let account = UUID(uuidString: sub) else {
-            throw ArkavoError.authenticationFailed("The registration token names no account")
+            throw ArkavoError.authenticationFailed(Self.registrationTokenNamesNoAccount)
         }
         let renewed = await passkeySessions.openAfterRegistration(
             token: registrationToken, registeredAt: registeredAt, via: passkeySessionEndpoint
         )
-        return Registration(account: account, token: renewed?.token, expiresAt: renewed?.expiresAt)
+        return Registration(account: account, token: renewed?.token, expiresAt: renewed?.expiresAt, handle: handle)
     }
 
     /// `registerUser`'s token: the session's first renewal, or else the registration token, as before #108.
@@ -2080,15 +2093,17 @@ public final class ArkavoClient: NSObject {
         // From here the account may exist: only identity's own refusals before any
         // write say it doesn't (#109).
         let answer: (data: Data, response: URLResponse)
+        let sentAt = passkeySessions.now()
         do {
             answer = try await httpData(request)
         } catch {
             // No answer: the request may have reached identity.
-            return try await settleRegistration(.unknown(created: false), credential: credential, failure: error)
+            return try await settleRegistration(.unknown(created: false), credential: credential, handle: handle,
+                                                sentAt: sentAt, failure: error)
         }
         guard let httpResponse = answer.response as? HTTPURLResponse else {
             return try await settleRegistration(
-                .unknown(created: false), credential: credential,
+                .unknown(created: false), credential: credential, handle: handle, sentAt: sentAt,
                 failure: ArkavoError.authenticationFailed("No HTTP response received")
             )
         }
@@ -2099,13 +2114,14 @@ public final class ArkavoClient: NSObject {
         let failure = ArkavoError.authenticationFailed(Self.errorCode(from: answer.data) ?? "No authentication token received")
         return try await settleRegistration(
             Self.registrationFinish(status: httpResponse.statusCode, body: answer.data, token: token),
-            credential: credential, failure: failure
+            credential: credential, handle: handle, sentAt: sentAt, failure: failure
         )
     }
 
-    /// Acts on identity's answer to `POST /register` (`finish`), which ended just now.
-    private func settleRegistration(_ finish: RegistrationFinish, credential: PasskeyRegistration,
-                                    failure: Error) async throws -> CreatedAccount {
+    /// Acts on identity's answer to `POST /register` (`finish`), which ended just now. The request asked
+    /// for `handle` and was sent at `sentAt`.
+    private func settleRegistration(_ finish: RegistrationFinish, credential: PasskeyRegistration, handle: String,
+                                    sentAt: Date, failure: Error) async throws -> CreatedAccount {
         let endedAt = passkeySessions.now()
         switch finish {
         case let .created(token):
@@ -2126,7 +2142,8 @@ public final class ArkavoClient: NSObject {
         case let .unknown(created):
             print("ArkavoClient.completeRegistration: the answer doesn't say whether the account exists; signing in to find out")
             let (registration, signInToken) = try await recoverRegistration(
-                credentialID: credential.credentialID, endedAt: endedAt, created: created, failure: failure
+                credentialID: credential.credentialID, handle: handle, startedAt: sentAt, endedAt: endedAt,
+                created: created, failure: failure
             )
             return .signedIn(registration, signInToken: signInToken)
         }

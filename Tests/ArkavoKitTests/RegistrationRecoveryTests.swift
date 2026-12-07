@@ -11,6 +11,8 @@ final class RegistrationRecoveryTests: XCTestCase {
     static let account = UUID(uuidString: "6F9619FF-8B86-4011-B42D-00C04FC964FF")!
     static let registrationToken = TestCWT.token(sub: account.uuidString.lowercased(), cti: [9])
     static let challenge = "YXR0ZXN0LWNoYWxsZW5nZQ"
+    /// This app's bundle identifier, as the tests' client sees it.
+    static let thisApp = "com.arkavo.test-app"
 
     static let attestChallenge: ScriptedHTTP.Outcome = .status(200, #"{"challenge":"\#(challenge)"}"#)
     static let attestAccepted: ScriptedHTTP.Outcome = .status(200, "{}")
@@ -52,6 +54,7 @@ final class RegistrationRecoveryTests: XCTestCase {
         client.appAttester = attester
         client.credentialStore = store
         client.credentialReporter = reporter
+        client.appIdentifier = Self.thisApp
         client.passkeySessions = PasskeySessions(store: InMemorySessionStore(), keys: SoftwareSessionKeys(), now: clock.read)
         client.assertionProvider = { [unowned self] request in
             signInRequests.append(request)
@@ -104,7 +107,7 @@ final class RegistrationRecoveryTests: XCTestCase {
 
         let registration = try await register()
 
-        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil))
+        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil, handle: "alice"))
         XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + ["/session"])
         XCTAssertEqual(attester.keysMade, 1)
         XCTAssertEqual(attester.attestedHashes, [Data(SHA256.hash(data: Data(Self.challenge.utf8)))])
@@ -285,7 +288,7 @@ final class RegistrationRecoveryTests: XCTestCase {
 
         let registration = try await register()
 
-        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil))
+        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil, handle: "alice"))
         XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + Self.signInPaths + ["/session"])
         let start = try XCTUnwrap(http.requests[4].url)
         XCTAssertNil(URLComponents(url: start, resolvingAgainstBaseURL: false)?.queryItems, "never scoped to an account")
@@ -341,7 +344,8 @@ final class RegistrationRecoveryTests: XCTestCase {
 
         XCTAssertTrue(reporter.unknown.isEmpty)
         XCTAssertEqual(store.unconfirmed, [
-            UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false),
+            UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false,
+                                    handle: "alice", startedAt: clock.now, app: Self.thisApp),
         ])
     }
 
@@ -534,7 +538,7 @@ final class RegistrationRecoveryTests: XCTestCase {
         let registration = try await register()
 
         XCTAssertEqual(registration, Registration(
-            account: Self.account, token: "renewed-token", expiresAt: Date(timeIntervalSince1970: 1_790_003_600)
+            account: Self.account, token: "renewed-token", expiresAt: Date(timeIntervalSince1970: 1_790_003_600), handle: "alice"
         ))
         XCTAssertTrue(registration.hasSession)
         XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + Self.signInPaths + ["/session", "/session/refresh"])
@@ -588,5 +592,308 @@ final class RegistrationRecoveryTests: XCTestCase {
             Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "5"]),
         ])
         await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+    }
+
+    // MARK: - 0.33.0: pendingRegistration() and a closed confirmation sheet
+
+    func pending() throws -> PendingRegistration? { try client.pendingRegistration() }
+
+    static func id(_ credentialID: Data) -> String { credentialID.base64URLEncodedString() }
+
+    /// What `confirmRegistration()` would check, read without a sheet or a request.
+    func testPendingRegistrationDescribesTheAttemptWithoutASheet() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let sentAt = clock.now
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+        let sheets = signInRequests.count
+        let requests = http.requests.count
+
+        XCTAssertEqual(try pending(), PendingRegistration(
+            id: Self.id(ScriptedRegistrations.credentialID(1)), retryAfter: deadline, finalAfter: deadline, identityCreated: false, handle: "alice", startedAt: sentAt,
+            isThisApp: true
+        ))
+        XCTAssertEqual(signInRequests.count, sheets)
+        XCTAssertEqual(http.requests.count, requests)
+    }
+
+    func testPendingRegistrationIsNilWithNothingUnconfirmed() throws {
+        XCTAssertNil(try pending())
+    }
+
+    /// An unreadable keychain is not "none": it throws, unless this client holds a record itself.
+    func testAnUnreadableKeychainThrowsUnlessThisClientHoldsTheRecord() async throws {
+        store.unconfirmedUnreadable = true
+        XCTAssertThrowsError(try pending()) { XCTAssertEqual($0 as? PendingRegistrationUnreadable, PendingRegistrationUnreadable()) }
+
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+        XCTAssertEqual(try pending()?.handle, "alice")
+    }
+
+    /// `finalAfter` is exactly when `unknownPasskeyIsFinal` turns, with and without identity's `registered`.
+    func testFinalAfterIsWhenAnUnknownPasskeyBecomesFinal() async throws {
+        let deadline = clock.now.addingTimeInterval(90)
+        for created in [false, true] {
+            let record = UnconfirmedRegistration(credentialID: Data([1]), notBefore: deadline, created: created)
+            let finalAfter = ArkavoClient.finalAfter(record)
+            XCTAssertFalse(ArkavoClient.unknownPasskeyIsFinal(record, at: finalAfter.addingTimeInterval(-0.001)))
+            XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(record, at: finalAfter))
+        }
+
+        scriptFinish(.status(500, #"{"error":"registered","message":"Account created; sign in"}"#),
+                     then: [Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+        let pending = try XCTUnwrap(try pending())
+        XCTAssertTrue(pending.identityCreated)
+        XCTAssertEqual(pending.retryAfter, deadline)
+        XCTAssertEqual(pending.finalAfter, deadline.addingTimeInterval(ArkavoClient.createdAccountGrace))
+    }
+
+    /// This app's attempt is the one described and checked, though another app's is later.
+    func testThisAppsAttemptIsPreferredOverAnotherAppsLaterOne() async throws {
+        let deadline = clock.now.addingTimeInterval(90)
+        store.unconfirmed = [
+            UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false,
+                                    handle: "alice", startedAt: clock.now, app: Self.thisApp),
+            UnconfirmedRegistration(credentialID: Data([0x77]), notBefore: deadline.addingTimeInterval(30), created: false,
+                                    handle: "bob", startedAt: clock.now, app: "com.arkavo.other"),
+        ]
+
+        XCTAssertEqual(try pending()?.handle, "alice")
+        XCTAssertEqual(try pending()?.isThisApp, true)
+
+        clock.now = deadline
+        script(Self.recovered)
+        _ = try await client.confirmRegistration()
+        XCTAssertEqual(signInRequests.map { $0.allowedCredentials.map(\.credentialID) }, [[ScriptedRegistrations.credentialID(1)]])
+        XCTAssertEqual(store.unconfirmed.map(\.credentialID), [Data([0x77])])
+    }
+
+    /// With no record of this app's, the pick is 0.32.0's: this client's latest, then the keychain's.
+    func testWithoutThisAppsRecordThePickIsAsBefore() async throws {
+        let deadline = clock.now.addingTimeInterval(90)
+        let unmarked = UnconfirmedRegistration(credentialID: Data([0x66]), notBefore: deadline, created: false)
+        let others = UnconfirmedRegistration(credentialID: Data([0x77]), notBefore: deadline, created: false,
+                                             handle: "bob", startedAt: clock.now, app: "com.arkavo.other")
+        store.unconfirmed = [unmarked, others]
+        XCTAssertEqual(try pending(), PendingRegistration(
+            id: Self.id(Data([0x77])), retryAfter: deadline, finalAfter: deadline, identityCreated: false, handle: "bob", startedAt: clock.now,
+            isThisApp: false
+        ))
+
+        // A record a sign-in made here (503 `registration_pending`) carries no app, and this client's comes first.
+        client.unconfirmedInMemory = [unmarked]
+        XCTAssertEqual(try pending()?.handle, nil)
+        XCTAssertEqual(try pending()?.isThisApp, nil)
+
+        clock.now = deadline
+        signInAnswers = [.success(Data([0x66]))]
+        script(Self.recovered)
+        _ = try await client.confirmRegistration()
+        XCTAssertEqual(signInRequests.map { $0.allowedCredentials.map(\.credentialID) }, [[Data([0x66])]])
+    }
+
+    /// A 0.32.0 app rewrites the list without the new fields; this client's copy still has them.
+    func testFieldsAnOlderAppDroppedAreKeptFromThisClientsCopy() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let sentAt = clock.now
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1),
+                                                     notBefore: deadline.addingTimeInterval(30), created: false)]
+
+        XCTAssertEqual(try pending(), PendingRegistration(
+            id: Self.id(ScriptedRegistrations.credentialID(1)), retryAfter: deadline.addingTimeInterval(30), finalAfter: deadline.addingTimeInterval(30), identityCreated: false,
+            handle: "alice", startedAt: sentAt, isThisApp: true
+        ))
+
+        // And the other way round: this client's copy lacks them (a sign-in made it), the keychain's has them.
+        client.unconfirmedInMemory = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1),
+                                                              notBefore: deadline, created: false)]
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline,
+                                                     created: false, handle: "alice", startedAt: sentAt, app: Self.thisApp)]
+        XCTAssertEqual(try pending(), PendingRegistration(
+            id: Self.id(ScriptedRegistrations.credentialID(1)), retryAfter: deadline, finalAfter: deadline, identityCreated: false, handle: "alice", startedAt: sentAt,
+            isThisApp: true
+        ))
+    }
+
+    /// The keychain list is shared with apps on 0.32.0: each version reads what the other writes.
+    func testRecordsReadAndWriteAcrossVersions() throws {
+        // As ArkavoKit 0.32.0 encodes a record (default JSONEncoder: base64 data, reference-date seconds).
+        let old = Data(#"[{"credentialID":"AQ==","notBefore":780000000,"created":true}]"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode([UnconfirmedRegistration].self, from: old), [
+            UnconfirmedRegistration(credentialID: Data([1]), notBefore: Date(timeIntervalSinceReferenceDate: 780_000_000), created: true),
+        ])
+
+        /// ArkavoKit 0.32.0's record type.
+        struct Record032: Codable, Equatable {
+            let credentialID: Data
+            var notBefore: Date
+            var created: Bool
+        }
+        let new = UnconfirmedRegistration(credentialID: Data([1]), notBefore: Date(timeIntervalSinceReferenceDate: 780_000_000),
+                                          created: false, handle: "alice", startedAt: Date(timeIntervalSinceReferenceDate: 779_999_900),
+                                          app: Self.thisApp)
+        XCTAssertEqual(try JSONDecoder().decode([Record032].self, from: JSONEncoder().encode([new])), [
+            Record032(credentialID: Data([1]), notBefore: Date(timeIntervalSinceReferenceDate: 780_000_000), created: false),
+        ])
+
+        // A record without the new fields is written exactly as 0.32.0 writes it.
+        let bare = UnconfirmedRegistration(credentialID: Data([1]), notBefore: Date(timeIntervalSinceReferenceDate: 780_000_000), created: true)
+        let keys = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(bare)) as? [String: Any]).keys
+        XCTAssertEqual(Set(keys), ["credentialID", "notBefore", "created"])
+    }
+
+    /// From 0.33.0 a closed confirmation sheet is passed on as it is; the registration stays unconfirmed.
+    func testConfirmRegistrationPassesAClosedSheetOn() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+
+        clock.now = deadline
+        script([Self.signInOptions])
+        signInAnswers = [.failure(ASAuthorizationError(.canceled))]
+        do {
+            _ = try await client.confirmRegistration()
+            XCTFail("expected the sheet's error")
+        } catch let error as ASAuthorizationError {
+            XCTAssertEqual(error.code, .canceled)
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(try pending()?.retryAfter, deadline)
+    }
+
+    /// Cancelling once identity has created the account still returns it (without a session), and sends
+    /// the registration once.
+    func testACancelAfterTheAccountWasCreatedStillReturnsIt() async throws {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, Self.registered])
+        let scripted = http.perform
+        var opens = 0
+        client.httpData = { request in
+            if request.url?.path.hasPrefix("/session") == true {
+                opens += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw URLError(.cancelled)
+            }
+            return try await scripted(request)
+        }
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil, handle: "alice"))
+        XCTAssertFalse(registration.hasSession)
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths)
+        XCTAssertGreaterThan(opens, 0)
+        XCTAssertNil(try pending())
+    }
+
+    // MARK: - 0.33.0: a chosen registration, the latest by start, a bounded wait
+
+    /// Two of this app's attempts: the earlier one sits last (a sign-in's 503 moved it), yet the later
+    /// start is the one described; and the earlier one can still be confirmed by name.
+    func testTheLatestStartIsPickedAndAChosenOneIsConfirmed() async throws {
+        let deadline = clock.now.addingTimeInterval(90)
+        let alicia = UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(2), notBefore: deadline, created: false,
+                                             handle: "alicia", startedAt: clock.now, app: Self.thisApp)
+        let alice = UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false,
+                                            handle: "alice", startedAt: clock.now.addingTimeInterval(-3600), app: Self.thisApp)
+        store.unconfirmed = [alicia, alice]
+
+        XCTAssertEqual(try pending()?.handle, "alicia")
+
+        clock.now = deadline
+        script(Self.recovered)
+        signInAnswers = [.success(ScriptedRegistrations.credentialID(1))]
+        let chosen = PendingRegistration(id: Self.id(ScriptedRegistrations.credentialID(1)), retryAfter: deadline,
+                                         finalAfter: deadline, identityCreated: false, handle: "alice",
+                                         startedAt: alice.startedAt, isThisApp: true)
+        let registration = try await client.confirmRegistration(chosen)
+
+        XCTAssertEqual(registration.handle, "alice")
+        XCTAssertEqual(signInRequests.map { $0.allowedCredentials.map(\.credentialID) }, [[ScriptedRegistrations.credentialID(1)]])
+        XCTAssertEqual(store.unconfirmed.map(\.handle), ["alicia"])
+    }
+
+    /// A chosen registration that is no longer pending is refused with no sheet and no request.
+    func testAChosenRegistrationNoLongerPendingIsAnInvalidState() async {
+        let gone = PendingRegistration(id: Self.id(Data([0x55])), retryAfter: clock.now, finalAfter: clock.now,
+                                       identityCreated: false, handle: "alice", startedAt: clock.now, isThisApp: true)
+        do {
+            _ = try await client.confirmRegistration(gone)
+            XCTFail("expected invalidState")
+        } catch ArkavoError.invalidState {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(signInRequests.isEmpty)
+        XCTAssertTrue(http.requests.isEmpty)
+    }
+
+    /// A record from a 0.32.0 app has no name; the confirmed account still has identity's.
+    func testAConfirmedRecordWithoutANameGetsIdentitysName() async throws {
+        let deadline = clock.now.addingTimeInterval(90)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false)]
+        let pending = try XCTUnwrap(try pending())
+        XCTAssertNil(pending.handle)
+
+        clock.now = deadline
+        script(Self.recovered)
+        let registration = try await client.confirmRegistration(pending)
+        XCTAssertEqual(registration.handle, "alice")
+    }
+
+    /// The wait an app is shown is at most five minutes, whatever the record says; the passkey is still
+    /// kept until the record's own time.
+    func testTheReportedWaitIsAtMostFiveMinutes() async throws {
+        let far = clock.now.addingTimeInterval(24 * 60 * 60)
+        let cap = clock.now.addingTimeInterval(ArkavoClient.maxReportedRetryWait)
+        XCTAssertEqual(ArkavoClient.maxReportedRetryWait, 300)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: far, created: false)]
+
+        XCTAssertEqual(try pending()?.retryAfter, cap)
+        XCTAssertEqual(try pending()?.finalAfter, far)
+        script([Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: cap) { try await client.confirmRegistration() }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+
+        // A long Retry-After is kept for the passkey but bounded for the app.
+        store.unconfirmed = []
+        let pendingAnswer: ScriptedHTTP.Outcome = .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "3600"])
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, pendingAnswer])
+        await expectUnconfirmed(retryAfter: cap) { try await register() }
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(3600))
+    }
+
+    /// The "names no account" texts are the public constants, so an app can match them safely.
+    func testTheNoAccountTextsAreThePublicConstants() async {
+        let unnamed = TestCWT.token(sub: "not-a-uuid", cti: [9])
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions,
+                .answer(200, "{}", headers: ["X-Auth-Token": unnamed])])
+        do {
+            _ = try await register()
+            XCTFail("expected authenticationFailed")
+        } catch let ArkavoError.authenticationFailed(text) {
+            XCTAssertEqual(text, ArkavoClient.registrationTokenNamesNoAccount)
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+
+        scriptFinish(.failure(URLError(.timedOut)), then: [
+            Self.signInOptions, .status(200, #"{"token":"\#(unnamed)","handle":"alice"}"#),
+        ])
+        do {
+            _ = try await register()
+            XCTFail("expected authenticationFailed")
+        } catch let ArkavoError.authenticationFailed(text) {
+            XCTAssertEqual(text, ArkavoClient.signInTokenNamesNoAccount)
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
     }
 }
