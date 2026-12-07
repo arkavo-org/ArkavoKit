@@ -499,10 +499,13 @@ final class PasskeySessionTests: XCTestCase {
     func testTheClientRenewsOnlyTheExpectedAccountsSession() async throws {
         let client = makeTestClient()
         client.passkeySessions = sessions
-        let http = ScriptedHTTP([.status(200, Self.renewed)])
-        client.httpData = http.perform
         let mine = try XCTUnwrap(UUID(uuidString: Self.sub))
         let other = UUID()
+        func renewal(for sub: String) -> ScriptedHTTP.Outcome {
+            .status(200, #"{"token":"\#(TestCWT.token(sub: sub, cti: [3]))","expiresAt":1790003600,"credential":"2.c2Vjb25k","sessionExpiresAt":1790086400}"#)
+        }
+        let http = ScriptedHTTP([renewal(for: Self.sub), renewal(for: other.uuidString.lowercased())])
+        client.httpData = http.perform
 
         do {
             _ = try await client.renewSession(expecting: mine)
@@ -522,8 +525,17 @@ final class PasskeySessionTests: XCTestCase {
         XCTAssertEqual(store.record?.credential, "1.Zmlyc3Q")
 
         let renewed = try await client.renewSession(expecting: mine)
-        XCTAssertEqual(renewed.token, "renewed-token")
+        XCTAssertEqual(CWTSubject.sub(fromToken: renewed.token), Self.sub)
         XCTAssertEqual(http.requests.map(\.url?.path), ["/session/refresh"])
+
+        // The session changed while the renewal waited (here: identity's token names another account):
+        // the token is never handed out as this account's.
+        do {
+            _ = try await client.renewSession(expecting: mine)
+            XCTFail("expected a mismatch")
+        } catch let error as PasskeySessionAccountMismatch {
+            XCTAssertEqual(error, PasskeySessionAccountMismatch(expected: mine, sessionAccount: other))
+        }
     }
 
     func testTheClientRenewsAndEndsAtItsIdentity() async throws {
