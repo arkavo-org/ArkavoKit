@@ -173,7 +173,10 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(pending, at: now.addingTimeInterval(1)))
         var created = pending
         created.created = true
-        XCTAssertFalse(ArkavoClient.unknownPasskeyIsFinal(created, at: now.addingTimeInterval(1_000_000)))
+        let day = ArkavoClient.createdAccountGrace
+        XCTAssertEqual(day, 86400)
+        XCTAssertFalse(ArkavoClient.unknownPasskeyIsFinal(created, at: now.addingTimeInterval(day)))
+        XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(created, at: now.addingTimeInterval(1 + day)), "no record pins a passkey forever")
     }
 
     // MARK: - (b) Refused before any write
@@ -495,17 +498,32 @@ final class RegistrationRecoveryTests: XCTestCase {
     // MARK: - identity 0.54.0
 
     /// 500 `registered`: the account was created, so no 404 is ever final for its passkey.
-    func testARegisteredAnswerNeverReportsThePasskey() async {
+    /// 500 `registered`: the account was created, so a 404 for its passkey is not final for a day past
+    /// its window; after that it means the account is gone.
+    func testARegisteredAnswerKeepsThePasskeyForADayPastItsWindow() async {
         scriptFinish(.status(500, #"{"error":"registered","message":"Account created; sign in"}"#),
                      then: [Self.signInOptions, Self.unknownPasskey])
-        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
 
-        clock.now = clock.now.addingTimeInterval(3600)
+        clock.now = deadline.addingTimeInterval(ArkavoClient.createdAccountGrace - 1)
         script([Self.signInOptions, Self.unknownPasskey])
         await expectUnconfirmed(retryAfter: clock.now) { try await client.confirmRegistration() }
-
         XCTAssertTrue(reporter.unknown.isEmpty)
         XCTAssertEqual(store.unconfirmed.first?.created, true)
+
+        clock.now = deadline.addingTimeInterval(ArkavoClient.createdAccountGrace)
+        script([Self.signInOptions, Self.unknownPasskey])
+        do {
+            _ = try await client.confirmRegistration()
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(store.unconfirmed.isEmpty)
     }
 
     /// 503 `registration_pending`: wait `Retry-After`, keep the passkey.

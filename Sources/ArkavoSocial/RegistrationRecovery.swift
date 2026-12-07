@@ -9,7 +9,8 @@ struct UnconfirmedRegistration: Codable, Equatable, Sendable {
     let credentialID: Data
     /// From when identity's 404 for the passkey is final.
     var notBefore: Date
-    /// identity said the account was created (500 `registered`): no 404 is ever final.
+    /// identity said the account was created (500 `registered`): a 404 is final only a day after
+    /// `notBefore` (`ArkavoClient.createdAccountGrace`).
     var created: Bool
 }
 
@@ -67,11 +68,16 @@ extension ArkavoClient {
         }
     }
 
+    /// How much longer than its window a passkey whose account identity said it created stays unreportable.
+    /// A 404 for it then means the account is gone, not that its creation is still landing.
+    nonisolated static let createdAccountGrace: TimeInterval = 24 * 60 * 60
+
     /// Whether identity's 404 `Unknown Passkey` is final at `now`: always for a passkey no registration
-    /// left unconfirmed; for one that did, from its `notBefore`, and never once identity said created.
+    /// left unconfirmed; for one that did, from its `notBefore`, or, once identity said created, a day
+    /// after it. No record keeps a passkey unreportable for longer.
     nonisolated static func unknownPasskeyIsFinal(_ record: UnconfirmedRegistration?, at now: Date) -> Bool {
         guard let record else { return true }
-        return !record.created && now >= record.notBefore
+        return now >= record.notBefore.addingTimeInterval(record.created ? createdAccountGrace : 0)
     }
 
     // MARK: - Records
