@@ -1,12 +1,13 @@
 {
+  "originHash" : "fc08ce9c42043f9d5a6e40296a939ffd0e48023de27c118e08364521049b2b25",
   "pins" : [
     {
       "identity" : "arkavomediakit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/ArkavoMediaKit",
       "state" : {
-        "revision" : "ad1d34cc8be7c86516f2a236035a97e2c859c43f",
-        "version" : "0.6.0"
+        "revision" : "705a873de38110c042a8f35d4b42addf60f3aeab",
+        "version" : "0.8.0"
       }
     },
     {
@@ -23,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/arkavo-org/OpenTDFKit",
       "state" : {
-        "revision" : "cc3fc466573a6cec2f44ba34018b668cc735bed2",
-        "version" : "6.0.0"
+        "revision" : "65a454c3eda199d7aab85644f421e025f1e60825",
+        "version" : "7.0.0"
       }
     },
     {
