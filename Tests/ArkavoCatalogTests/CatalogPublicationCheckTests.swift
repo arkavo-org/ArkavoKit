@@ -332,6 +332,50 @@ struct CatalogPublicationCheckTests {
         }
     }
 
+    /// A catalog of one entry listing `contentID` at `version` for recording 0, whose Policy ID is `id(0x100)`.
+    static func policyIDCatalog(_ contentID: String, version: UInt64 = 1) -> CreatorCatalog {
+        CreatorCatalog(owner: "owner", entries: [CreatorCatalog.Entry(
+            contentID: contentID, version: version, payloadHash: CreatorCatalogTests.hex(0), payloadSize: 1,
+            metadata: ztdf(manifest(metadataPolicy(uuid: id(0x200)))))])
+    }
+
+    @Test func aPolicyIDContentIDIsItsRecordingsPolicyIDAtVersionOne() {
+        let policyID = Self.id(0x100)
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(policyID)) }
+        // The manifest's uuid is read in either case and lowercased; the contentID is compared as written.
+        var upperManifest = Self.recordings(1)
+        upperManifest[CreatorCatalogTests.hex(0)] = Self.manifest(Self.recordingPolicy(uuid: policyID.uppercased()),
+                                                                  mimeType: "video/mp4")
+        #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(policyID), recordings: upperManifest) }
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(policyID, version: 2))
+        }
+        for contentID in [policyID.uppercased(), Self.id(0x101), "00000000-0000-0000-0000-000000000000"] {
+            #expect(throws: CatalogPublicationError.contentIDNotPolicyID(0), "\(contentID)") {
+                try Self.checkCatalog(Self.policyIDCatalog(contentID))
+            }
+        }
+        // Both faults: the version is checked first, as the node does.
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(Self.id(0x101), version: 2))
+        }
+        // Other contentIDs are not compared with the policy, at any version.
+        for contentID in ["rec-0", "rec-2b9c4f1e0d8a4c7f9e1d3b5a6c8f0e2d", "6a1d2c3b4e5f4a6b8c7d9e0f1a2b3c4d"] {
+            #expect(throws: Never.self) { try Self.checkCatalog(Self.policyIDCatalog(contentID, version: 7)) }
+        }
+    }
+
+    @Test func aNewFileUnderAListedPolicyIDTakesVersionTwoWhichIsRefused() throws {
+        let policyID = Self.id(0x100)
+        let catalog = Self.policyIDCatalog(policyID)
+        let version = try #require(catalog.version(forPublishing: policyID, payloadHash: CreatorCatalogTests.hex(9)))
+        #expect(version == 2)
+        #expect(catalog.version(forPublishing: policyID, payloadHash: CreatorCatalogTests.hex(0)) == 1)
+        #expect(throws: CatalogPublicationError.policyIDVersion(0)) {
+            try Self.checkCatalog(Self.policyIDCatalog(policyID, version: version))
+        }
+    }
+
     @Test func everyRecordingHasAPolicyID() {
         for id in Self.notPolicyIDs {
             var recordings = Self.recordings(3)

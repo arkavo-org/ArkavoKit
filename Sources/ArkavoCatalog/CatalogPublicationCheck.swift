@@ -115,6 +115,14 @@ public enum CatalogPublicationError: Error, Sendable, Equatable {
     /// The entry's recording has no Policy ID: its policy `uuid` is not UUID-shaped (`CatalogTDFManifest.policyID`). The
     /// license service, takedowns and the audit know an item only by its Policy ID, so such a recording is not listed.
     case recordingPolicyID(Int)
+    /// The entry's `contentID` is UUID-shaped, so it names a Policy ID, and its `version` is not 1. A Policy ID names one
+    /// protected file, which is never republished with another payload: a re-protect makes a new Policy ID. The node's
+    /// 422 `entry <contentID>: a policy ID's version is 1`, checked before `contentIDNotPolicyID`.
+    case policyIDVersion(Int)
+    /// The entry's `contentID` is UUID-shaped but is not its recording's Policy ID, which it must equal as written: the
+    /// lowercase policy uuid. An upper-case `contentID` never matches. The node's 422
+    /// `entry <contentID> is not its recording's policy ID`.
+    case contentIDNotPolicyID(Int)
     case metadata(Int, CatalogMetadataRefusal)
     /// The entry's metadata Policy ID is also the one of the entry at `first`, compared lowercased. The viewer unwraps all
     /// of a catalog's metadata in one bulk rewrap, and the KAS refuses repeated policy ids (the node's check 8e).
@@ -130,10 +138,11 @@ public enum CatalogPublicationError: Error, Sendable, Equatable {
 /// with a 422; it never sees the metadata TDFs, which travel inside the envelope, so this is the only check they get. The
 /// document's and the index's own rules are `CreatorCatalog.encoded()`'s.
 public enum CatalogPublicationCheck {
-    /// Checks the envelope, then every entry in order: that its recording has a Policy ID, the metadata TDF inside the
-    /// entry against its recording, its Policy ID against the envelope's and the entries' before it, then that its
-    /// recording carries the envelope's attribute. `envelope` is the envelope's `manifest.json` bytes; `recordings` maps
-    /// each `payloadHash` to that recording's.
+    /// Checks the envelope, then every entry in order: that its recording has a Policy ID, that a UUID-shaped `contentID`
+    /// is that Policy ID at version 1 (`check(contentID:version:recordingPolicyID:index:)`), the metadata TDF inside
+    /// the entry against its recording, the metadata's Policy ID against the envelope's and the entries' before it, then
+    /// that its recording carries the envelope's attribute. `envelope` is the envelope's `manifest.json` bytes;
+    /// `recordings` maps each `payloadHash` to that recording's.
     public static func check(_ catalog: CreatorCatalog, envelope: Data,
                              recordings: [String: Data]) throws(CatalogPublicationError) {
         guard let envelope = CatalogTDFManifest(manifestJSON: envelope) else { throw .unreadableEnvelope }
@@ -148,7 +157,9 @@ public enum CatalogPublicationCheck {
             guard let recordingJSON = recordings[entry.payloadHash] else { throw .missingManifest(index) }
             guard let recording = CatalogTDFManifest(manifestJSON: recordingJSON),
                   let metadata = CatalogTDFManifest(ztdf: entry.metadata) else { throw .unreadableManifest(index) }
-            guard recording.policyID != nil else { throw .recordingPolicyID(index) }
+            guard let recordingPolicyID = recording.policyID else { throw .recordingPolicyID(index) }
+            try check(contentID: entry.contentID, version: entry.version, recordingPolicyID: recordingPolicyID,
+                      index: index)
             do {
                 try check(metadata: metadata, recording: recording)
             } catch {
@@ -164,6 +175,18 @@ public enum CatalogPublicationCheck {
                 $0.object?["attribute"]?.string?.utf8.elementsEqual(attribute.utf8) == true
             }) == true else { throw .lacksCatalogAttribute(index) }
         }
+    }
+
+    /// Whether the entry at `index`, listing `contentID` at `version`, may stand for a recording whose Policy ID is
+    /// `recordingPolicyID` (lowercase, as `CatalogTDFManifest.policyID` gives it), as the node checks it at publish. A
+    /// UUID-shaped `contentID` (`CatalogField.isUUIDShaped`, either case) names a Policy ID: its `version` must be 1
+    /// (checked first), and it must equal `recordingPolicyID` byte for byte. Any other `contentID`, such as `rec-…`, is
+    /// not compared with the policy.
+    static func check(contentID: String, version: UInt64, recordingPolicyID: String,
+                      index: Int) throws(CatalogPublicationError) {
+        guard CatalogField.isUUIDShaped(contentID) else { return }
+        guard version == 1 else { throw .policyIDVersion(index) }
+        guard contentID.utf8.elementsEqual(recordingPolicyID.utf8) else { throw .contentIDNotPolicyID(index) }
     }
 
     /// Whether `envelope` may carry the catalog of `owner`, in the node's order: the mime type, the policy's keys, then
