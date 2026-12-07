@@ -1452,8 +1452,10 @@ public final class ArkavoClient: NSObject {
     ///   `ArkavoError.registrationUnconfirmed` instead when that passkey's registration may still
     ///   create its account (#109): it is kept, not reported;
     ///   `ArkavoError.invalidResponse` for any other refused start or unusable
-    ///   options; the sheet's `ASAuthorizationError` unchanged.
-    func passkeyCeremony(account: UUID?, onlyCredential: Data? = nil) async throws -> AuthenticationReply {
+    ///   options; the sheet's `ASAuthorizationError` unchanged. `answer` notes what identity's refusal
+    ///   meant for a pending registration (`checkRegistration(_:)`).
+    func passkeyCeremony(account: UUID?, onlyCredential: Data? = nil,
+                         answer: RegistrationSignInAnswer? = nil) async throws -> AuthenticationReply {
         print("ArkavoClient.passkeyCeremony: start scoped=\(account != nil)")
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyID)
 
@@ -1493,8 +1495,15 @@ public final class ArkavoClient: NSObject {
             challenge: challenge,
             allowCredentialIDs: onlyCredential.map { [$0.base64URLEncodedString()] } ?? options.publicKey.publicKeyCredentialIDs
         )
-        let assertion = try await assertionProvider(assertionRequest)
+        let assertion: PasskeyAssertion
+        do {
+            assertion = try await assertionProvider(assertionRequest)
+        } catch {
+            answer?.inconclusiveReason = .passkeySheetFailed
+            throw error
+        }
         if let onlyCredential, assertion.credentialID != onlyCredential {
+            answer?.inconclusiveReason = .passkeySheetFailed
             throw ArkavoError.authenticationFailed("Another passkey answered")
         }
 
@@ -1529,10 +1538,11 @@ public final class ArkavoClient: NSObject {
         // else must not remove a passkey from the person's device. Nor does
         // identity's own while a registration may still create its account.
         case 404 where replyText == "Unknown Passkey":
-            try await refuseUnknownPasskey(assertion.credentialID, sentAt: finishSentAt)
+            try await refuseUnknownPasskey(assertion.credentialID, sentAt: finishSentAt, answer: answer)
         case 503 where Self.errorCode(from: replyData) == "registration_pending":
             try refusePendingRegistration(
-                assertion.credentialID, retryAfter: finishHTTPResponse.value(forHTTPHeaderField: "Retry-After")
+                assertion.credentialID, retryAfter: finishHTTPResponse.value(forHTTPHeaderField: "Retry-After"),
+                answer: answer
             )
         // Unreachable from this client: the start sends no X-Auth-Token, and a scoped finish answers a foreign handle with 400.
         case 403:

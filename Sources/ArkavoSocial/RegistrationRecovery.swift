@@ -41,7 +41,7 @@ struct UnconfirmedRegistration: Codable, Equatable, Sendable {
 /// can sign in to it. Registering the same name again is refused (identity answers 409).
 ///
 /// To confirm a particular attempt, pick it by `isThisApp`, `handle` and `startedAt`, and pass it to
-/// `confirmRegistration(_:)`.
+/// `confirmRegistration(_:)`, or to `checkRegistration(_:)` to learn why when the check can't tell.
 public struct PendingRegistration: Equatable, Sendable {
     /// Identifies the registration to `confirmRegistration(_:)`, and is for nothing else. Opaque: don't
     /// persist, log or show it.
@@ -80,6 +80,62 @@ public struct PendingRegistration: Equatable, Sendable {
 /// while the device is locked. Not the same as no registration pending: ask again later.
 public struct PendingRegistrationUnreadable: Error, Equatable, Sendable {
     public init() {}
+}
+
+/// What `ArkavoClient.checkRegistration(_:)` found out about a pending registration. One `switch`
+/// covers every outcome.
+public enum RegistrationCheck: Equatable, Sendable {
+    /// The registration created its account. This is the `Registration` that `confirmRegistration(_:)`
+    /// returns: the account, its `handle`, and whether a session opened (`hasSession`).
+    case confirmed(Registration)
+    /// identity says finally that the registration never created an account. ArkavoKit has already
+    /// reported the passkey to the system and forgotten the registration. Don't report the passkey again.
+    /// Registering again is safe.
+    case noAccount
+    /// It can't be known yet. The registration stays pending and its passkey is kept. Check again from
+    /// `retryAfter`: never before now, and never more than `ArkavoClient.maxReportedRetryWait` after.
+    case inconclusive(reason: InconclusiveReason, retryAfter: Date)
+
+    /// Why a check couldn't tell. Compare it with the static values. More may be added, so a `switch`
+    /// over it needs a `default`: treat a reason the app doesn't know as inconclusive, with its general
+    /// caption. ArkavoKit has no wording for any of them; captions are the app's.
+    public struct InconclusiveReason: Hashable, Sendable, CustomStringConvertible {
+        public let description: String
+
+        private init(_ description: String) {
+            self.description = description
+        }
+
+        /// No answer came from identity: the connection failed or timed out, or the reply was lost.
+        /// Only then. Anything identity answered is never `unreachable`.
+        public static let unreachable = InconclusiveReason("unreachable")
+        /// identity answered 503 `registration_pending`: the registration may still create the account.
+        public static let pending = InconclusiveReason("pending")
+        /// identity has no account for the passkey yet, but its "no such account" isn't final. Either the
+        /// registration's time hasn't come (`PendingRegistration.finalAfter`, later when `identityCreated`)
+        /// or the device's records couldn't be read to tell, for instance while it is locked. In that
+        /// last case `retryAfter` is `ArkavoClient.unreadableRecordsWait` away, not now: checking again at
+        /// once can't tell more.
+        public static let notFinalYet = InconclusiveReason("notFinalYet")
+        /// The device's passkey sheet failed rather than being closed, or answered with another passkey.
+        /// Nothing was sent to identity for the registration's passkey.
+        public static let passkeySheetFailed = InconclusiveReason("passkeySheetFailed")
+        /// identity answered anything else, including a 5xx other than `registration_pending`. Also
+        /// any other failure ArkavoKit can't classify.
+        public static let identityError = InconclusiveReason("identityError")
+    }
+}
+
+/// What identity's answer to a sign-in meant for a pending registration, noted where the answer is read
+/// (`passkeyCeremony`), for `checkRegistration(_:)`.
+@MainActor
+final class RegistrationSignInAnswer {
+    /// identity's 404 was final, and the passkey was reported to the system.
+    var reportedUnknownPasskey = false
+    /// Why identity's refusal leaves the registration pending, when it said so.
+    var inconclusiveReason: RegistrationCheck.InconclusiveReason?
+    /// The device's records couldn't be read when identity's "no such account" came.
+    var recordsUnreadable = false
 }
 
 /// What identity's answer to `POST /register` says about the account.
@@ -349,10 +405,73 @@ extension ArkavoClient {
     ///   is no longer unconfirmed (it was confirmed, or found final, in the meantime).
     public func confirmRegistration(_ pending: PendingRegistration) async throws -> Registration {
         guard !isDeletingAccount else { throw ArkavoError.invalidState }
-        let records = (credentialStore.unconfirmedRegistrations() ?? []) + unconfirmedInMemory
-        guard let credentialID = records.first(where: { $0.credentialID.base64URLEncodedString() == pending.id })?.credentialID
-        else { throw ArkavoError.invalidState }
+        guard let credentialID = unconfirmedCredentialID(pending) else { throw ArkavoError.invalidState }
         return try await signInUnconfirmed(credentialID, passingCancel: true).0
+    }
+
+    /// `confirmRegistration(_:)`, answering with what it found and, when it couldn't tell, why. The sheet
+    /// and the requests are the same, and so is what happens to the registration and its passkey. One
+    /// answer differs: identity's final "no such account" while the device's records can't be read
+    /// reports nothing, so it is `.inconclusive(.notFinalYet)` here, where `confirmRegistration(_:)`
+    /// throws `unknownPasskey`.
+    ///
+    /// - Returns: `.confirmed` with the account, ending signed in like `registerAccount`; `.noAccount`
+    ///   once identity says finally that the account was never created (the passkey already reported to
+    ///   the system, and the registration forgotten); `.inconclusive` while it can't be known, with the
+    ///   reason. See `RegistrationCheck`.
+    /// - Throws: `ASAuthorizationError` (`.canceled`) unchanged when the person closes the sheet;
+    ///   `invalidState`, with no sheet, as `confirmRegistration(_:)` throws it. In the case identity's
+    ///   contract rules out, an account whose sign-in token names no account, `authenticationFailed`
+    ///   with `signInTokenNamesNoAccount`, as `confirmRegistration(_:)`: the account exists, so ask for a
+    ///   passkey sign-in.
+    public func checkRegistration(_ pending: PendingRegistration) async throws -> RegistrationCheck {
+        guard !isDeletingAccount else { throw ArkavoError.invalidState }
+        guard let credentialID = unconfirmedCredentialID(pending) else { throw ArkavoError.invalidState }
+        let answer = RegistrationSignInAnswer()
+        let reply: AuthenticationReply
+        do {
+            reply = try await passkeyCeremony(account: nil, onlyCredential: credentialID, answer: answer)
+        } catch let error as ASAuthorizationError where error.code == .canceled {
+            throw error
+        } catch {
+            if answer.reportedUnknownPasskey { return .noAccount }
+            var retryAfter = unconfirmedRetryAfter(credentialID)
+            if answer.recordsUnreadable {
+                retryAfter = max(retryAfter, passkeySessions.now().addingTimeInterval(Self.unreadableRecordsWait))
+            }
+            return .inconclusive(reason: answer.inconclusiveReason ?? Self.inconclusiveReason(of: error),
+                                 retryAfter: retryAfter)
+        }
+        return .confirmed(try await signedInUnconfirmed(credentialID, reply).0)
+    }
+
+    /// Why a check's sign-in that ended in `error` couldn't tell, when neither identity's answer nor the
+    /// sheet said: `unreachable` only for a failure that means no answer came, `passkeySheetFailed` for
+    /// the sheet's own error, and anything else `identityError`.
+    nonisolated static func inconclusiveReason(of error: Error) -> RegistrationCheck.InconclusiveReason {
+        if let error = error as? URLError, noAnswerCodes.contains(error.code) { return .unreachable }
+        if error is ASAuthorizationError { return .passkeySheetFailed }
+        return .identityError
+    }
+
+    /// How long `checkRegistration(_:)` asks an app to wait when the device's records couldn't be read at
+    /// identity's "no such account": the records, not identity, decide, so an immediate check can't tell more.
+    public nonisolated static let unreadableRecordsWait: TimeInterval = 30
+
+    /// The `URLError` codes for a request that got no answer: no connection, a lost or timed-out one, or a
+    /// secure connection that couldn't be made (a captive portal's, for one). Others, such as a malformed
+    /// response or a cancelled request, aren't classified as unreachable.
+    nonisolated static let noAnswerCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+        .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive, .secureConnectionFailed,
+        .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+        .serverCertificateHasUnknownRoot,
+    ]
+
+    /// The registration `pending` describes, while it is still unconfirmed.
+    private func unconfirmedCredentialID(_ pending: PendingRegistration) -> Data? {
+        let records = (credentialStore.unconfirmedRegistrations() ?? []) + unconfirmedInMemory
+        return records.first(where: { $0.credentialID.base64URLEncodedString() == pending.id })?.credentialID
     }
 
     /// `passingCancel`: a closed sheet throws `ASAuthorizationError` (`.canceled`) as it is, rather
@@ -373,6 +492,11 @@ extension ArkavoClient {
         } catch {
             throw unconfirmed(credentialID)
         }
+        return try await signedInUnconfirmed(credentialID, reply)
+    }
+
+    /// The account of a registration whose passkey identity signed in with `reply`.
+    private func signedInUnconfirmed(_ credentialID: Data, _ reply: AuthenticationReply) async throws -> (Registration, signInToken: String) {
         // The account exists: identity signed its passkey in.
         forgetUnconfirmed(credentialID)
         guard let sub = CWTSubject.sub(fromToken: reply.token), let account = UUID(uuidString: sub) else {
@@ -384,9 +508,13 @@ extension ArkavoClient {
     }
 
     private func unconfirmed(_ credentialID: Data) -> ArkavoError {
+        .registrationUnconfirmed(retryAfter: unconfirmedRetryAfter(credentialID))
+    }
+
+    private func unconfirmedRetryAfter(_ credentialID: Data) -> Date {
         let now = passkeySessions.now()
         let notBefore = unconfirmedRegistration(credentialID)?.notBefore ?? now
-        return .registrationUnconfirmed(retryAfter: Self.reportedRetryAfter(notBefore, now: now))
+        return Self.reportedRetryAfter(notBefore, now: now)
     }
 
     // MARK: - Answers to a sign-in
@@ -396,30 +524,35 @@ extension ArkavoClient {
     /// record of it, and throws `unknownPasskey`. Not yet final (a registration left the passkey
     /// unconfirmed and its account may still be created), it reports nothing and throws
     /// `registrationUnconfirmed`. When the keychain's records can't be read, it reports nothing and
-    /// throws `unknownPasskey`: a passkey is never reported on a guess.
-    func refuseUnknownPasskey(_ credentialID: Data, sentAt: Date) async throws -> Never {
+    /// throws `unknownPasskey`: a passkey is never reported on a guess. `answer` notes which it was.
+    func refuseUnknownPasskey(_ credentialID: Data, sentAt: Date, answer: RegistrationSignInAnswer? = nil) async throws -> Never {
         let now = passkeySessions.now()
         switch lookupUnconfirmed(credentialID) {
         case let .record(record):
             guard Self.unknownPasskeyIsFinal(record, at: sentAt) else {
                 print("ArkavoClient: unknown passkey of an unconfirmed registration; kept")
+                answer?.inconclusiveReason = .notFinalYet
                 throw ArkavoError.registrationUnconfirmed(retryAfter: Self.reportedRetryAfter(record.notBefore, now: now))
             }
         case .unreadable:
             print("ArkavoClient: unknown passkey, but unconfirmed registrations can't be read; not reported")
+            answer?.inconclusiveReason = .notFinalYet
+            answer?.recordsUnreadable = true
             throw ArkavoError.unknownPasskey
         case .none:
             break
         }
         await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credentialID)
+        answer?.reportedUnknownPasskey = true
         forgetUnconfirmed(credentialID)
         throw ArkavoError.unknownPasskey
     }
 
     /// identity's 503 `registration_pending` (from 0.54.0), at any sign-in: a registration may still
     /// create the passkey's account. The passkey is kept, and its record waits at least `Retry-After`
-    /// seconds (30 when absent or unreadable); throws `registrationUnconfirmed`.
-    func refusePendingRegistration(_ credentialID: Data, retryAfter: String?) throws -> Never {
+    /// seconds (30 when absent or unreadable); throws `registrationUnconfirmed`. `answer` notes it.
+    func refusePendingRegistration(_ credentialID: Data, retryAfter: String?, answer: RegistrationSignInAnswer? = nil) throws -> Never {
+        answer?.inconclusiveReason = .pending
         let now = passkeySessions.now()
         let wait = retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }.map { max($0, 0) } ?? 30
         var record = unconfirmedRegistration(credentialID)
