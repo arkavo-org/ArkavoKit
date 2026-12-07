@@ -1832,7 +1832,8 @@ public final class ArkavoClient: NSObject {
     public func registerAccount(handle: String, did: String) async throws -> Registration {
         switch try await createAccount(handle: handle, did: did) {
         case let .registered(registrationToken, registeredAt):
-            return try await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt)
+            return try await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt,
+                                                handle: handle)
         case let .signedIn(registration, _):
             return registration
         }
@@ -1863,14 +1864,14 @@ public final class ArkavoClient: NSObject {
 
     /// What a registration comes to once identity has created the account: the session opened with
     /// `registrationToken` and renewed once (#108). `registeredAt` is when `POST /register` answered.
-    func finishRegistration(registrationToken: String, registeredAt: Date) async throws -> Registration {
+    func finishRegistration(registrationToken: String, registeredAt: Date, handle: String? = nil) async throws -> Registration {
         guard let sub = CWTSubject.sub(fromToken: registrationToken), let account = UUID(uuidString: sub) else {
-            throw ArkavoError.authenticationFailed("The registration token names no account")
+            throw ArkavoError.authenticationFailed(Self.registrationTokenNamesNoAccount)
         }
         let renewed = await passkeySessions.openAfterRegistration(
             token: registrationToken, registeredAt: registeredAt, via: passkeySessionEndpoint
         )
-        return Registration(account: account, token: renewed?.token, expiresAt: renewed?.expiresAt)
+        return Registration(account: account, token: renewed?.token, expiresAt: renewed?.expiresAt, handle: handle)
     }
 
     /// `registerUser`'s token: the session's first renewal, or else the registration token, as before #108.

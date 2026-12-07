@@ -495,6 +495,37 @@ final class PasskeySessionTests: XCTestCase {
 
     // MARK: - ArkavoClient
 
+    /// `renewSession(expecting:)` renews only the expected account's session, and sends nothing otherwise.
+    func testTheClientRenewsOnlyTheExpectedAccountsSession() async throws {
+        let client = makeTestClient()
+        client.passkeySessions = sessions
+        let http = ScriptedHTTP([.status(200, Self.renewed)])
+        client.httpData = http.perform
+        let mine = try XCTUnwrap(UUID(uuidString: Self.sub))
+        let other = UUID()
+
+        do {
+            _ = try await client.renewSession(expecting: mine)
+            XCTFail("expected a mismatch: there is no session")
+        } catch let error as PasskeySessionAccountMismatch {
+            XCTAssertEqual(error, PasskeySessionAccountMismatch(expected: mine, sessionAccount: nil))
+        }
+
+        installSession()
+        do {
+            _ = try await client.renewSession(expecting: other)
+            XCTFail("expected a mismatch")
+        } catch let error as PasskeySessionAccountMismatch {
+            XCTAssertEqual(error, PasskeySessionAccountMismatch(expected: other, sessionAccount: mine))
+        }
+        XCTAssertTrue(http.requests.isEmpty)
+        XCTAssertEqual(store.record?.credential, "1.Zmlyc3Q")
+
+        let renewed = try await client.renewSession(expecting: mine)
+        XCTAssertEqual(renewed.token, "renewed-token")
+        XCTAssertEqual(http.requests.map(\.url?.path), ["/session/refresh"])
+    }
+
     func testTheClientRenewsAndEndsAtItsIdentity() async throws {
         let client = makeTestClient()
         client.passkeySessions = sessions
