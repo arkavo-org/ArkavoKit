@@ -1,21 +1,44 @@
 # Vulnerability waivers for the CI gate (.github/workflows/vulnerability-scan.yml).
 #
-# The gate runs osv-scanner over the SwiftPM lockfile and fails on any CRITICAL or
-# HIGH finding (C2PA Generator Product Security Requirements, O.3/O.4 Level 1:
-# fix within 90 days of detection). To accept a finding for a short time, add an
+# The gate runs osv-scanner over the SwiftPM lockfile (Package.resolved) and fails on
+# any CRITICAL or HIGH finding, and on any finding with no rating (new advisories are
+# often published before they are scored); informational "unmaintained" notices are
+# warnings only (C2PA Generator Product Security Requirements, O.3/O.4 Level 1: fix
+# within 90 days of detection; the gate holds HIGH and CRITICAL to 30 days, as O.6 does
+# for the hosting environment). To accept a finding for a short time, add an
 # [[IgnoredVulns]] entry below. Policy, checked by .github/scripts/osv_gate.py:
 #
 #   * Every waiver records its detection date in `reason`, as "Detected YYYY-MM-DD".
-#   * `ignoreUntil` is required and is at most 90 days after the detection date.
+#   * `ignoreUntil` is required and is at most 30 days after the detection date.
 #     osv-scanner treats an entry without `ignoreUntil` as permanent; the gate rejects it.
-#   * An expired waiver stops hiding the finding, so the gate fails again. Fix the
-#     dependency or remove the entry; do not extend the date.
+#   * An expired waiver fails the gate, whether or not its finding is still there.
+#   * No waiver can be renewed. The earliest detection date ever committed for an
+#     advisory governs; writing a later date does not extend it.
+#   * A waiver for a CRITICAL or HIGH finding ends at most 30 days after detection.
+#   * A waiver for an unrated finding starts its reason with "Unrated." and ends at
+#     most 7 days after detection. Past that, only a named exception approved by the
+#     owner for that advisory is accepted, written into the reason as
+#     "Exception <short-name> approved YYYY-MM-DD: <issue comment URL>" and ending at
+#     most 30 days after that approval. The earliest approval date committed for a
+#     decision link governs; only a new decision, with its own link, extends it. The
+#     gate checks each Unrated waiver against a scan without waivers and fails once its
+#     advisory is rated; rewrite the waiver under that rating's rule.
 #   * [[PackageOverrides]] with `ignore` or `vulnerability.ignore` is rejected: it has
 #     no detection date and can hide a package for good.
 #
-# Example (kept as a comment on purpose, the file starts with no waivers):
+# Examples (kept as comments on purpose; the file starts with no waivers):
 #
 #   [[IgnoredVulns]]
 #   id = "<advisory id>"
 #   ignoreUntil = 2026-01-31
-#   reason = "Detected 2026-01-02. <why the library is not exposed, and the fix plan>"
+#   reason = "Detected 2026-01-02. <why the library is not exposed>. <what lifts it>."
+#
+#   [[IgnoredVulns]]
+#   id = "<unrated advisory id>"
+#   ignoreUntil = 2026-01-09
+#   reason = "Unrated. Detected 2026-01-02. <why the library is not exposed>. <what lifts it>."
+#
+#   [[IgnoredVulns]]
+#   id = "<unrated advisory id>"
+#   ignoreUntil = 2026-02-08
+#   reason = "Unrated. Detected 2026-01-02. <why>. <what lifts it>. Exception <short-name> approved 2026-01-09: <issue comment URL>"
