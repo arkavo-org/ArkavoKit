@@ -63,7 +63,9 @@ extension ArkavoClient {
             return .refused(reportsPasskey: true)
         case 429 where errorCode(from: body) == "rate_limited":
             return .refused(reportsPasskey: true)
-        case 500 where text.hasPrefix("Deserializing Session failed:") || text.hasPrefix("Session operation failed:"):
+        // Identity 0.52.0 sends the first without a colon or detail.
+        case 500 where text == "Deserializing Session failed" || text.hasPrefix("Deserializing Session failed:")
+            || text.hasPrefix("Session operation failed:"):
             return .refused(reportsPasskey: true)
         case 401 where text == accountExistsText:
             return .refused(reportsPasskey: false)

@@ -154,6 +154,8 @@ final class RegistrationRecoveryTests: XCTestCase {
             (429, #"{"error":"rate_limited"}"#, nil, .refused(reportsPasskey: true)),
             (429, "", nil, .unknown(created: false)),
             (500, "Deserializing Session failed: x", nil, .refused(reportsPasskey: true)),
+            (500, "Deserializing Session failed", nil, .refused(reportsPasskey: true)), // identity 0.52.0
+            (500, "Deserializing Session failedx", nil, .unknown(created: false)),
             (500, "Session operation failed: x", nil, .refused(reportsPasskey: true)),
             (401, String(decoding: account, as: UTF8.self), nil, .refused(reportsPasskey: false)), // stored before 0.53.1
             (401, "CWT error: bad key", nil, .unknown(created: false)), // stored before 0.53.1
