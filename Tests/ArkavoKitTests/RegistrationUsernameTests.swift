@@ -46,7 +46,7 @@ final class RegistrationUsernameTests: XCTestCase {
 
     func testAnInvalidUsernameIsRefusedBeforeAnyRequest() async {
         do {
-            _ = try await makeClient().registerUser(handle: "Arkavo", did: "did:key:z6Mktest")
+            _ = try await makeClient().registerAccount(handle: "Arkavo", did: "did:key:z6Mktest")
             XCTFail("expected invalidUsername")
         } catch ArkavoError.invalidUsername {
             // expected
@@ -57,7 +57,7 @@ final class RegistrationUsernameTests: XCTestCase {
 
     func testAReservedUsernameIsRefusedBeforeAnyRequest() async {
         do {
-            _ = try await makeClient().registerUser(handle: "apple-123", did: "did:key:z6Mktest")
+            _ = try await makeClient().registerAccount(handle: "apple-123", did: "did:key:z6Mktest")
             XCTFail("expected usernameUnavailable")
         } catch ArkavoError.usernameUnavailable {
             // expected

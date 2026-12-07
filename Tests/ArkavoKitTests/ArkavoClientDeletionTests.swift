@@ -479,7 +479,7 @@ final class ArkavoClientDeletionTests: XCTestCase {
 
         await assertRefused { _ = try await self.client.deleteAccount(accountName: "alice") }
         await assertRefused { try await self.client.connect() }
-        await assertRefused { _ = try await self.client.registerUser(handle: "alice", did: "did:key:z1") }
+        await assertRefused { _ = try await self.client.registerAccount(handle: "alice", did: "did:key:z1") }
         await assertRefused { try await self.client.linkAppleIdentity(idToken: "t", authorizationCode: "c") }
         await assertRefused { try await self.client.unlinkAppleIdentity() }
 

@@ -538,7 +538,7 @@ final class GameTokenTests: XCTestCase {
         installSession()
         let early = GatedHTTP(answer: (200, Self.renewed))
         let earlyEndpoint = PasskeySessionEndpoint(identity: Self.identity, send: early.perform)
-        let first = Task { try await sessions.renew(via: earlyEndpoint, keepingSessionOnUnreadAnswer: true) }
+        let first = Task { try await sessions.renew(via: earlyEndpoint, onUnreadAnswer: .spendCredential) }
         await early.gate.waitUntilHolding()
 
         let http = ScriptedHTTP([.status(200,

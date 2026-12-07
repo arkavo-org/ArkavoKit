@@ -189,7 +189,7 @@ extension PasskeySessions {
             do {
                 // Nothing asked for this renewal yet, so an answer that cannot be read must not cost the
                 // session: it is kept, with its credential spent, and the mint goes on.
-                renewed = try await renew(via: endpoint, keepingSessionOnUnreadAnswer: true)
+                renewed = try await renew(via: endpoint, onUnreadAnswer: .spendCredential)
             } catch let error as PasskeySessionError {
                 // identity failing leaves the session as it was: the mint may still succeed.
                 if error != .serverFailure { throw Self.gameTokenError(error) }

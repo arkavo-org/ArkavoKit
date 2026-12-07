@@ -25,6 +25,27 @@ public struct RenewedSession: Sendable, Equatable {
     }
 }
 
+/// A new account from `ArkavoClient.registerAccount(handle:did:)`, and whether it ended signed in.
+public struct Registration: Sendable, Equatable {
+    /// The new account: the `sub` of its tokens.
+    public let account: UUID
+    /// The passkey auth token from the session's first renewal, at most an hour long, like a sign-in's;
+    /// renew it with `renewSession()`. nil when the registration opened no session.
+    public let token: String?
+    /// When `token` expires.
+    public let expiresAt: Date?
+
+    /// Whether the registration opened this app's passkey session. When false, ask for a passkey
+    /// sign-in before anything that needs a session.
+    public var hasSession: Bool { token != nil }
+
+    public init(account: UUID, token: String?, expiresAt: Date?) {
+        self.account = account
+        self.token = token
+        self.expiresAt = expiresAt
+    }
+}
+
 /// Why `renewSession()` returned no token. `.noSession` and `.sessionEnded`
 /// mean a passkey sign-in.
 public enum PasskeySessionError: Error, Sendable, Equatable {
@@ -144,7 +165,8 @@ struct PasskeySessionRecord: Codable, Equatable, Sendable {
     var credentialSpent: Bool? = nil
 }
 
-/// An early renewal's answer could not be read. The session is kept, with its credential marked spent.
+/// A renewal's answer could not be read and the session was kept, as its `UnreadAnswerPolicy` says:
+/// with its credential marked spent, or unchanged to present again.
 struct UnreadRenewalAnswer: Error {}
 
 @MainActor
@@ -240,7 +262,7 @@ final class PasskeySessions {
     /// The last operation queued; the next one starts after it.
     private var last: Task<Void, Never>?
     /// The renewal queued or running, which later callers share.
-    private var renewal: (id: Int, task: Task<RenewedSession, Error>, keepsSession: Bool)?
+    private var renewal: (id: Int, task: Task<RenewedSession, Error>, policy: UnreadAnswerPolicy)?
     private var renewalCount = 0
 
     /// Open and sign-out answers bound how long a sign-in or sign-out waits.
@@ -281,9 +303,32 @@ final class PasskeySessions {
     }
 
     private func performOpen(token: String, via endpoint: PasskeySessionEndpoint) async -> Bool {
+        guard let prepared = await prepareOpen(token: token, via: endpoint) else { return false }
+        return await sendOpen(prepared, via: endpoint) == .opened
+    }
+
+    /// An open ready to send: its request carries the token, the device key's public key and its proof.
+    private struct PreparedOpen {
+        let account: String
+        let key: any SessionDeviceKey
+        let request: URLRequest
+    }
+
+    /// What one `POST /session` came to.
+    private enum OpenAttempt {
+        case opened
+        /// No answer, or a 5xx: the same request may be sent again.
+        case retryable
+        /// Refused, or an answer that may have opened a session this app cannot keep: sending again cannot help.
+        case refused
+    }
+
+    /// Signs out the session this app held and makes the new session's device key and proof. nil, with
+    /// nothing sent and the old session kept, when the token names no `sub` and `cti`.
+    private func prepareOpen(token: String, via endpoint: PasskeySessionEndpoint) async -> PreparedOpen? {
         guard let claims = CWTSubject.subjectAndID(fromToken: token) else {
             print("PasskeySessions.open: the token names no sub and cti; no session opened")
-            return false
+            return nil
         }
         await performEnd(via: endpoint)
         let key: any SessionDeviceKey
@@ -296,38 +341,128 @@ final class PasskeySessions {
             proof = try key.signature(for: Data(message.utf8))
         } catch {
             print("PasskeySessions.open: no Secure Enclave key; no session")
-            return false
+            return nil
         }
 
         var request = Self.post("session", ["publicKey": publicKey, "proof": proof.base64URLEncodedString()], at: endpoint)
         request.setValue(token, forHTTPHeaderField: "X-Auth-Token")
         request.timeoutInterval = Self.shortTimeout
-        guard let (data, status) = try? await Self.send(request, via: endpoint) else {
+        return PreparedOpen(account: claims.sub, key: key, request: request)
+    }
+
+    private func sendOpen(_ prepared: PreparedOpen, via endpoint: PasskeySessionEndpoint) async -> OpenAttempt {
+        guard let (data, status) = try? await Self.send(prepared.request, via: endpoint) else {
             print("PasskeySessions.open: no answer; no session")
-            return false
+            return .retryable
+        }
+        if (500...599).contains(status) {
+            print("PasskeySessions.open: status=\(status); no session")
+            return .retryable
         }
         guard status == 201,
               let opened = try? JSONDecoder().decode(OpenReply.self, from: data),
               let sessionId = UUID(uuidString: opened.sessionId)?.uuidString.lowercased()
         else {
             print("PasskeySessions.open: status=\(status); no session")
-            return false
+            return .refused
         }
         do {
             try store.save(PasskeySessionRecord(
                 sessionId: sessionId,
                 credential: opened.credential,
-                deviceKey: key.persistentForm,
-                account: claims.sub,
+                deviceKey: prepared.key.persistentForm,
+                account: prepared.account,
                 renewedAt: now(),
                 idleTimeoutSeconds: opened.idleTimeoutSeconds
             ))
         } catch {
             print("PasskeySessions.open: the session could not be kept: \(Self.describe(error))")
-            return false
+            return .refused
         }
         print("PasskeySessions.open: opened")
-        return true
+        return .opened
+    }
+
+    // MARK: After registration
+
+    /// How many times a registration's open, and its first renewal, are sent at most.
+    static let registrationAttempts = 3
+    /// How long after `POST /register` answered its open is still retried. identity accepts the
+    /// registration for 300 s from its `iat`, a little before that answer arrived.
+    static let registrationOpenWindow: TimeInterval = 270
+    /// The pause before sending a registration's open or first renewal again.
+    static let registrationRetryDelay: TimeInterval = 2
+    /// Waits between retries; a test makes it move the clock instead.
+    var pause: @MainActor (TimeInterval) async -> Void = { seconds in
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    /// Ends a registration as a passkey sign-in ends (authnz-rs #183, `docs/session-renewal.md`
+    /// "After registration"): opens a session with the registration token, then renews it at once
+    /// for an ordinary passkey auth token, which the app uses from then on.
+    ///
+    /// `registeredAt` is when `POST /register` answered, by this device's clock.
+    ///
+    /// nil when no session came of it, and then none is kept: the app asks for a passkey sign-in
+    /// before anything that needs a session, and never uses the registration token.
+    func openAfterRegistration(token: String, registeredAt: Date, via endpoint: PasskeySessionEndpoint) async -> RenewedSession? {
+        let opened = await serialized {
+            await self.performRegistrationOpen(token: token, registeredAt: registeredAt, via: endpoint)
+        }
+        guard opened else { return nil }
+        return await firstRenewal(via: endpoint)
+    }
+
+    /// The open, sent again with the same token, key and proof after no answer or a 5xx, while the
+    /// registration is young enough. A 409 means an earlier attempt opened the session and its answer
+    /// was lost; that session's credential cannot be recovered.
+    private func performRegistrationOpen(token: String, registeredAt: Date, via endpoint: PasskeySessionEndpoint) async -> Bool {
+        guard let prepared = await prepareOpen(token: token, via: endpoint) else { return false }
+        var attempt = 1
+        while true {
+            switch await sendOpen(prepared, via: endpoint) {
+            case .opened:
+                return true
+            case .refused:
+                return false
+            case .retryable:
+                guard attempt < Self.registrationAttempts else {
+                    print("PasskeySessions.open: no session after \(attempt) attempts")
+                    return false
+                }
+                await pause(Self.registrationRetryDelay)
+                guard now().timeIntervalSince(registeredAt) < Self.registrationOpenWindow else {
+                    print("PasskeySessions.open: the registration is too old to retry; no session")
+                    return false
+                }
+                attempt += 1
+            }
+        }
+    }
+
+    /// The renewal right after a registration's open, sent again with the same credential after no
+    /// answer or a 5xx. Should a lost answer have rotated the credential, identity ends the session as
+    /// `reused`. A session that gives no token is signed out and forgotten, so none is kept without one.
+    private func firstRenewal(via endpoint: PasskeySessionEndpoint) async -> RenewedSession? {
+        attempts: for attempt in 1...Self.registrationAttempts {
+            do {
+                let renewed = try await renew(via: endpoint, onUnreadAnswer: .keepCredential)
+                guard store.load() != nil else {
+                    // The next credential could not be kept: the token has no session behind it.
+                    return nil
+                }
+                return renewed
+            } catch PasskeySessionError.serverFailure, is URLError, is UnreadRenewalAnswer {
+                // The session and its credential are unchanged: send them again.
+            } catch {
+                // Ended, gone, or the device key cannot sign.
+                break attempts
+            }
+            if attempt < Self.registrationAttempts { await pause(Self.registrationRetryDelay) }
+        }
+        print("PasskeySessions.renew: no token after the registration's open; session signed out")
+        await end(via: endpoint)
+        return nil
     }
 
     // MARK: Renew
@@ -336,32 +471,46 @@ final class PasskeySessions {
     /// credential before returning. Writes no token.
     ///
     /// An answer that cannot be read (lost, or one the contract does not describe) ends the session,
-    /// because the credential may have rotated. With `keepingSessionOnUnreadAnswer`, for a renewal nothing
-    /// asked for yet (a game-token mint's early one), the session is kept instead with its credential
-    /// marked spent, and `UnreadRenewalAnswer` is thrown: the session still signs, and the next renewal
-    /// ends it without presenting that credential.
+    /// because the credential may have rotated, unless `onUnreadAnswer` says otherwise.
     ///
-    /// - Throws: `PasskeySessionError`; or, with the session unchanged, the
-    ///   `URLError` of a request that never left the device, or the device
-    ///   key's signing error.
-    func renew(via endpoint: PasskeySessionEndpoint, keepingSessionOnUnreadAnswer keepsSession: Bool = false) async throws -> RenewedSession {
+    /// - Throws: `PasskeySessionError`; `UnreadRenewalAnswer` when `onUnreadAnswer` kept the session;
+    ///   or, with the session unchanged, the `URLError` of a request that never left the device, or the
+    ///   device key's signing error.
+    func renew(via endpoint: PasskeySessionEndpoint, onUnreadAnswer policy: UnreadAnswerPolicy = .endSession) async throws -> RenewedSession {
         // A renewal that must end the session on an unread answer never shares one that would keep it:
         // it runs after, with whatever credential that one left.
-        if let renewal, keepsSession || !renewal.keepsSession { return try await renewal.task.value }
+        if let renewal, policy.keepsSession || !renewal.policy.keepsSession { return try await renewal.task.value }
         let previous = last
         renewalCount += 1
         let id = renewalCount
         let task = Task { @MainActor in
             await previous?.value
             defer { if self.renewal?.id == id { self.renewal = nil } }
-            return try await self.performRenewal(via: endpoint, keepsSession: keepsSession)
+            return try await self.performRenewal(via: endpoint, policy: policy)
         }
-        renewal = (id, task, keepsSession)
+        renewal = (id, task, policy)
         last = Task { _ = try? await task.value }
         return try await task.value
     }
 
-    private func performRenewal(via endpoint: PasskeySessionEndpoint, keepsSession: Bool) async throws -> RenewedSession {
+    /// What a renewal does when it was sent and its answer cannot be read.
+    enum UnreadAnswerPolicy {
+        /// End the session: the credential may have rotated.
+        case endSession
+        /// Keep the session with its credential marked spent, and throw `UnreadRenewalAnswer`: the session
+        /// still signs, and the next renewal ends it without presenting that credential. For a renewal
+        /// nothing asked for yet (a game-token mint's early one).
+        case spendCredential
+        /// After a lost answer only, keep the session and its credential to present again, and throw
+        /// `UnreadRenewalAnswer`; should the lost answer have rotated it, identity ends the session as
+        /// `reused`. For a registration's first renewal, which the contract retries. Any other unread
+        /// answer ends the session.
+        case keepCredential
+
+        var keepsSession: Bool { self != .endSession }
+    }
+
+    private func performRenewal(via endpoint: PasskeySessionEndpoint, policy: UnreadAnswerPolicy) async throws -> RenewedSession {
         guard var record = store.load() else { throw PasskeySessionError.noSession }
         if record.credentialSpent == true {
             // An earlier renewal's answer was never read: this credential is not presented again.
@@ -374,11 +523,15 @@ final class PasskeySessions {
         }
         let message = PasskeySessionMessage.refresh(sessionId: record.sessionId, credential: record.credential)
         let signature = try key.signature(for: Data(message.utf8))
-        let request = Self.post("session/refresh", [
+        var request = Self.post("session/refresh", [
             "sessionId": record.sessionId,
             "credential": record.credential,
             "signature": signature.base64URLEncodedString(),
         ], at: endpoint)
+        if policy == .keepCredential {
+            // A registration waits on it, and sends it again rather than wait long.
+            request.timeoutInterval = Self.shortTimeout
+        }
 
         let data: Data
         let status: Int
@@ -388,13 +541,13 @@ final class PasskeySessions {
             print("PasskeySessions.renew: not sent (\(error.code.rawValue)); session kept")
             throw error
         } catch {
-            throw unread(.responseLost, record, keepsSession: keepsSession)
+            throw unread(.responseLost, record, policy: policy)
         }
 
         switch status {
         case 200:
             guard let reply = try? JSONDecoder().decode(RefreshReply.self, from: data) else {
-                throw unread(.unexpectedResponse, record, keepsSession: keepsSession)
+                throw unread(.unexpectedResponse, record, policy: policy)
             }
             record.credential = reply.credential
             record.renewedAt = now()
@@ -414,7 +567,7 @@ final class PasskeySessions {
         case 401:
             let refusal = try? JSONDecoder().decode(Refusal.self, from: data)
             guard refusal?.error == "session_ended", let wire = refusal?.reason else {
-                throw unread(.unexpectedResponse, record, keepsSession: keepsSession)
+                throw unread(.unexpectedResponse, record, policy: policy)
             }
             throw ended(SessionEndReason(rawValue: wire).flatMap(Self.serverReason) ?? .unexpectedResponse)
         case 500, 503:
@@ -422,14 +575,23 @@ final class PasskeySessions {
             throw PasskeySessionError.serverFailure
         default:
             print("PasskeySessions.renew: status=\(status)")
-            throw unread(.unexpectedResponse, record, keepsSession: keepsSession)
+            throw unread(.unexpectedResponse, record, policy: policy)
         }
     }
 
-    /// A renewal was sent and its answer could not be read. Ends the session, or for a renewal that keeps
-    /// it, marks the credential spent; when that cannot be saved the session ends after all.
-    private func unread(_ reason: SessionEndReason, _ record: PasskeySessionRecord, keepsSession: Bool) -> Error {
-        guard keepsSession else { return ended(reason) }
+    /// A renewal was sent and its answer could not be read. Does what `policy` says; when a spent
+    /// credential cannot be saved the session ends after all.
+    private func unread(_ reason: SessionEndReason, _ record: PasskeySessionRecord, policy: UnreadAnswerPolicy) -> Error {
+        switch policy {
+        case .endSession:
+            return ended(reason)
+        case .keepCredential:
+            guard reason == .responseLost else { return ended(reason) }
+            print("PasskeySessions.renew: answer unread (\(reason.rawValue)); session and credential kept")
+            return UnreadRenewalAnswer()
+        case .spendCredential:
+            break
+        }
         var spent = record
         spent.credentialSpent = true
         do {
@@ -541,7 +703,8 @@ final class PasskeySessions {
 public extension ArkavoClient {
     /// Renews this app's passkey session: a fresh auth token without the passkey.
     ///
-    /// The sign-in (`connect`) opened the session. The next credential is kept
+    /// The sign-in (`connect`) or the registration (`registerAccount`) opened
+    /// the session. The next credential is kept
     /// before this returns; no token is written, so the app stores the token
     /// itself (only if the stored token is still the same account's).
     /// Renewals run one at a time per process; concurrent callers share one.
