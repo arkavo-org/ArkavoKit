@@ -10,6 +10,9 @@ struct CatalogPublicationCheckTests {
     static let kas = "https://platform.arkavo.net/kas"
     static let campaign = "https://patreon.arkavo.com/attr/campaign/value/12345678"
     static let other = "https://patreon.arkavo.com/attr/campaign/value/99"
+    /// A Policy ID: `0b0e6f7c-0000-4000-8000-` then `n` as 12 lowercase hex digits.
+    static func id(_ n: Int) -> String { "0b0e6f7c-0000-4000-8000-" + String(format: "%012x", n) }
+    static let envelopeID = id(0xE0)
 
     static func manifest(_ policy: Any, kas: [String] = [kas], mimeType: String? = CatalogEntryMetadata.mimeType) -> Data {
         let policyJSON = try! JSONSerialization.data(withJSONObject: policy)
@@ -80,7 +83,7 @@ struct CatalogPublicationCheckTests {
 
     @Test func attributesCompareAsSetsOfWholeValues() {
         let two = { (a: String, b: String) in [["attribute": a], ["attribute": b]] }
-        let recording = Self.manifest(Self.metadataPolicy(uuid: "r", attributes: two(Self.campaign, Self.other)))
+        let recording = Self.manifest(Self.metadataPolicy(uuid: Self.id(1), attributes: two(Self.campaign, Self.other)))
         #expect(Self.check(Self.manifest(Self.metadataPolicy(attributes: two(Self.other, Self.campaign))),
                            recording: recording) == nil)
         let repeated = [["attribute": Self.other], ["attribute": Self.campaign], ["attribute": Self.other]]
@@ -99,11 +102,11 @@ struct CatalogPublicationCheckTests {
     }
 
     @Test func absentNullAndEmptyListsAreTheSame() {
-        let empty = Self.manifest(["uuid": "r", "body": ["dataAttributes": [String](), "dissem": [String]()]])
+        let empty = Self.manifest(["uuid": Self.id(1), "body": ["dataAttributes": [String](), "dissem": [String]()]])
         for body: Any in [["dataAttributes": NSNull()], [String: Any](), "not an object"] {
-            #expect(Self.check(Self.manifest(["uuid": "m", "body": body]), recording: empty) == nil, "\(body)")
+            #expect(Self.check(Self.manifest(["uuid": Self.id(3), "body": body]), recording: empty) == nil, "\(body)")
         }
-        #expect(Self.check(Self.manifest(["uuid": "m", "body": [String: Any]()])) == .policyMismatch)
+        #expect(Self.check(Self.manifest(["uuid": Self.id(3), "body": [String: Any]()])) == .policyMismatch)
     }
 
     @Test func theDisseminationListMustMatch() {
@@ -144,7 +147,7 @@ struct CatalogPublicationCheckTests {
 
     // MARK: The envelope
 
-    static func envelope(attributes: Any = [["attribute": campaign]], uuid: Any = "envelope",
+    static func envelope(attributes: Any = [["attribute": campaign]], uuid: Any = envelopeID,
                          dissem: Any = [String](), extra: [String: Any] = [:],
                          mimeType: String? = CatalogEnvelope.mimeType, kas: [String] = [kas]) -> Data {
         var policy: [String: Any] = ["uuid": uuid, "body": ["dataAttributes": attributes, "dissem": dissem]]
@@ -232,14 +235,14 @@ struct CatalogPublicationCheckTests {
         CreatorCatalog(owner: "owner", entries: (0..<count).map { index in
             CreatorCatalog.Entry(contentID: "rec-\(index)", version: 1, payloadHash: CreatorCatalogTests.hex(index),
                                  payloadSize: 1, metadata: metadata[index]
-                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? "metadata-\(index)"))))
+                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? id(0x200 + index)))))
         })
     }
 
     static func recordings(_ count: Int) -> [String: Data] {
         var recordings: [String: Data] = [:]
         for index in 0..<count {
-            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: "recording-\(index)"),
+            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: id(0x100 + index)),
                                                                   mimeType: "video/mp4")
         }
         return recordings
@@ -257,7 +260,7 @@ struct CatalogPublicationCheckTests {
     }
 
     @Test func theLegacyManifestNameIsRead() {
-        let legacy = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: "m")), name: "0.manifest.json")
+        let legacy = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: Self.id(3))), name: "0.manifest.json")
         #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1, metadata: [0: legacy])) }
     }
 
@@ -273,9 +276,9 @@ struct CatalogPublicationCheckTests {
     @Test func everyRecordingCarriesTheEnvelopeAttribute() {
         var recordings = Self.recordings(3)
         recordings[CreatorCatalogTests.hex(2)] = Self.manifest(
-            ["uuid": "recording-2", "body": ["dataAttributes": [["attribute": Self.other]], "dissem": [String]()]],
+            ["uuid": Self.id(0x102), "body": ["dataAttributes": [["attribute": Self.other]], "dissem": [String]()]],
             mimeType: "video/mp4")
-        let otherMetadata = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: "metadata-2",
+        let otherMetadata = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: Self.id(0x202),
                                                                         attributes: [["attribute": Self.other]])))
         #expect(throws: CatalogPublicationError.lacksCatalogAttribute(2)) {
             try Self.checkCatalog(Self.catalog(3, metadata: [2: otherMetadata]), recordings: recordings)
@@ -283,7 +286,7 @@ struct CatalogPublicationCheckTests {
         let withExtraKey = [["attribute": Self.campaign, "displayName": "Campaign"]]
         recordings = Self.recordings(1)
         recordings[CreatorCatalogTests.hex(0)] = Self.manifest(
-            ["uuid": "recording-0", "body": ["dataAttributes": withExtraKey, "dissem": [String]()]], mimeType: "video/mp4")
+            ["uuid": Self.id(0x100), "body": ["dataAttributes": withExtraKey, "dissem": [String]()]], mimeType: "video/mp4")
         let metadata = Self.ztdf(Self.manifest(Self.metadataPolicy(attributes: withExtraKey)))
         #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1, metadata: [0: metadata]), recordings: recordings) }
     }
@@ -296,10 +299,10 @@ struct CatalogPublicationCheckTests {
 
     @Test func aRepeatedMetadataPolicyIDNamesBothEntries() {
         #expect(throws: CatalogPublicationError.duplicatePolicyID(2, first: 0)) {
-            try Self.checkCatalog(Self.catalog(3, metadataIDs: ["a", "b", "a"]))
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.id(0xB), Self.id(0xA)]))
         }
         #expect(throws: CatalogPublicationError.reusesEnvelopePolicyID(1)) {
-            try Self.checkCatalog(Self.catalog(3, metadataIDs: ["a", "envelope", "c"]))
+            try Self.checkCatalog(Self.catalog(3, metadataIDs: [Self.id(0xA), Self.envelopeID, Self.id(0xC)]))
         }
     }
 
@@ -346,7 +349,7 @@ struct CatalogPublicationCheckTests {
 
         let nfcAttr = [["attribute": "https://patreon.arkavo.com/attr/campaign/value/\u{00E9}"]]
         let nfdAttr = [["attribute": "https://patreon.arkavo.com/attr/campaign/value/e\u{0301}"]]
-        let recAttr = Self.manifest(["uuid": "r", "body": ["dataAttributes": nfcAttr, "dissem": [String]()]], mimeType: "video/mp4")
+        let recAttr = Self.manifest(["uuid": Self.id(1), "body": ["dataAttributes": nfcAttr, "dissem": [String]()]], mimeType: "video/mp4")
         let metaAttr = Self.manifest(Self.metadataPolicy(attributes: nfdAttr))
         #expect(Self.check(metaAttr, recording: recAttr) == .policyMismatch)
 
