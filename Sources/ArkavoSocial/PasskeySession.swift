@@ -413,6 +413,15 @@ final class PasskeySessions {
         return await firstRenewal(via: endpoint)
     }
 
+    /// Ends a registration that was confirmed by a passkey sign-in (#109) as `openAfterRegistration`
+    /// ends one: opens a session with the sign-in's token (sent once, as for any sign-in), then renews
+    /// it at once, so the registration hands out a token from the session's first renewal either way.
+    /// nil when no session came of it.
+    func openAfterSignIn(token: String, via endpoint: PasskeySessionEndpoint) async -> RenewedSession? {
+        guard await open(token: token, via: endpoint) else { return nil }
+        return await firstRenewal(via: endpoint)
+    }
+
     /// The open, sent again with the same token, key and proof after no answer or a 5xx, while the
     /// registration is young enough. A 409 means an earlier attempt opened the session and its answer
     /// was lost; that session's credential cannot be recovered.

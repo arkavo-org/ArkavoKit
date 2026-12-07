@@ -39,6 +39,10 @@ final class FakeCredentialStore: AccountCredentialStore {
 
     private(set) var deviceAttestKeyIDs: [String] = []
     func saveDeviceAttestKeyID(_ keyID: String) throws { deviceAttestKeyIDs.append(keyID) }
+
+    var unconfirmed: [UnconfirmedRegistration] = []
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration] { unconfirmed }
+    func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration]) { unconfirmed = registrations }
 }
 
 /// App Attest that makes no key: a test that forgets to stub the attester fails here instead of
