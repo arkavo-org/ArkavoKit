@@ -36,6 +36,74 @@ final class FakeCredentialStore: AccountCredentialStore {
     }
 
     func deleteAppleAccount() { removals.append("appleAccount") }
+
+    private(set) var deviceAttestKeyIDs: [String] = []
+    func saveDeviceAttestKeyID(_ keyID: String) throws { deviceAttestKeyIDs.append(keyID) }
+
+    var unconfirmed: [UnconfirmedRegistration] = []
+    /// A keychain whose unconfirmed registrations can't be read, or whose saves are lost.
+    var unconfirmedUnreadable = false
+    var unconfirmedSavesFail = false
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration]? { unconfirmedUnreadable ? nil : unconfirmed }
+    func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration]) {
+        if !unconfirmedSavesFail { unconfirmed = registrations }
+    }
+}
+
+/// App Attest that makes no key: a test that forgets to stub the attester fails here instead of
+/// spending one of the device's App Attest keys.
+struct RefusingAttester: AppAttesting {
+    var isSupported: Bool { true }
+    func generateKey() async throws -> String { throw AppAttestError.unsupportedDevice }
+    func attest(keyID _: String, clientDataHash _: Data) async throws -> Data { throw AppAttestError.unsupportedDevice }
+}
+
+/// App Attest that hands out the keys "key-1", "key-2", … and records each attestation's hash.
+final class ScriptedAttester: AppAttesting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _keys = 0
+    private var _hashes: [Data] = []
+
+    var isSupported: Bool { true }
+    var keysMade: Int { lock.withLock { _keys } }
+    var attestedHashes: [Data] { lock.withLock { _hashes } }
+
+    func generateKey() async throws -> String {
+        lock.withLock {
+            _keys += 1
+            return "key-\(_keys)"
+        }
+    }
+
+    func attest(keyID: String, clientDataHash: Data) async throws -> Data {
+        lock.withLock { _hashes.append(clientDataHash) }
+        return Data("attestation-\(keyID)".utf8)
+    }
+}
+
+/// Stands in for the system passkey sheet at a registration: each call makes the next passkey,
+/// credential ids 0x01, 0x02, …, or throws the scripted error.
+@MainActor
+final class ScriptedRegistrations {
+    private var errors: [Error?]
+    private(set) var requests: [ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest] = []
+
+    /// `errors[i]` is the i-th call's error; nil, or a call past the end, makes a passkey.
+    init(errors: [Error?] = []) {
+        self.errors = errors
+    }
+
+    static func credentialID(_ n: Int) -> Data { Data([UInt8(n)]) }
+
+    func perform(_ request: ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest) async throws -> PasskeyRegistration {
+        requests.append(request)
+        if !errors.isEmpty, let error = errors.removeFirst() { throw error }
+        return PasskeyRegistration(
+            credentialID: Self.credentialID(requests.count),
+            rawClientDataJSON: Data("client-data-\(requests.count)".utf8),
+            rawAttestationObject: Data("attestation-object-\(requests.count)".utf8)
+        )
+    }
 }
 
 /// Replays scripted HTTP outcomes in order and records each request.
@@ -123,6 +191,11 @@ func makeTestClient() -> ArkavoClient {
     )
     // Never the device keychain or Secure Enclave.
     client.passkeySessions = PasskeySessions(store: InMemorySessionStore(), keys: SoftwareSessionKeys())
+    client.credentialStore = FakeCredentialStore()
+    // Never a real App Attest key or the system's passkey sheets.
+    client.appAttester = RefusingAttester()
+    client.registrationProvider = { _ in throw ASAuthorizationError(.failed) }
+    client.assertionProvider = { _ in throw ASAuthorizationError(.failed) }
     return client
 }
 

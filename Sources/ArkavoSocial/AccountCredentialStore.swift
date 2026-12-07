@@ -21,6 +21,13 @@ protocol AccountCredentialStore {
     func deleteDIDKey() throws
     /// The stored Apple user id, email and name.
     func deleteAppleAccount()
+    /// The App Attest key a registration's preflight attested.
+    func saveDeviceAttestKeyID(_ keyID: String) throws
+    /// The registrations whose accounts aren't known to exist yet (#109), oldest first; nil when they
+    /// can't be read, which is not the same as none.
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration]?
+    /// Replaces them; none removes the item.
+    func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration])
 }
 
 /// `AccountCredentialStore` over `KeychainManager`.
@@ -32,4 +39,37 @@ struct KeychainCredentialStore: AccountCredentialStore {
     func deleteIdentityPair() { KeychainManager.deleteIdentityPair() }
     func deleteDIDKey() throws { try KeychainManager.deleteDIDKey() }
     func deleteAppleAccount() { KeychainManager.deleteAppleAccount() }
+    func saveDeviceAttestKeyID(_ keyID: String) throws { try KeychainManager.saveDeviceAttestKeyID(keyID) }
+
+    // In the shared access group: the passkey is the relying party's, so another Arkavo app's sign-in
+    // must keep it too.
+    private static let unconfirmedService = "com.arkavo.webauthn"
+    private static let unconfirmedAccount = "unconfirmed_registrations"
+
+    func unconfirmedRegistrations() -> [UnconfirmedRegistration]? {
+        let data: Data
+        do {
+            data = try KeychainManager.load(service: Self.unconfirmedService, account: Self.unconfirmedAccount,
+                                            accessGroup: KeychainManager.sharedAccessGroup)
+        } catch KeychainManager.KeychainError.itemNotFound {
+            return []
+        } catch {
+            return nil
+        }
+        return try? JSONDecoder().decode([UnconfirmedRegistration].self, from: data)
+    }
+
+    func saveUnconfirmedRegistrations(_ registrations: [UnconfirmedRegistration]) {
+        do {
+            if registrations.isEmpty {
+                try KeychainManager.delete(service: Self.unconfirmedService, account: Self.unconfirmedAccount,
+                                           accessGroup: KeychainManager.sharedAccessGroup)
+            } else {
+                try KeychainManager.save(JSONEncoder().encode(registrations), service: Self.unconfirmedService,
+                                         account: Self.unconfirmedAccount, accessGroup: KeychainManager.sharedAccessGroup)
+            }
+        } catch {
+            print("KeychainCredentialStore: unconfirmed registrations not saved: \(error)")
+        }
+    }
 }

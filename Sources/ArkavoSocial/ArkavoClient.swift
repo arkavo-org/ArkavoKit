@@ -31,6 +31,11 @@ public enum ArkavoError: Error {
     /// The username can't be registered: identity issued its handle before (409), an account
     /// holds it (401), or it is reserved for federated identities (403). Pick another.
     case usernameUnavailable
+    /// A registration's passkey was made, but whether identity created its account isn't known yet
+    /// (no answer to the registration, or an answer that doesn't say). Not a failure: the account may
+    /// exist. From `retryAfter`, `confirmRegistration()` finds out, as does a passkey sign-in with the
+    /// new passkey. Before then the passkey is kept, since identity may still be creating its account.
+    case registrationUnconfirmed(retryAfter: Date)
 }
 
 /// Readable text for the errors a person can act on. The other cases keep the system's
@@ -42,6 +47,8 @@ extension ArkavoError: LocalizedError {
             "Usernames use 1 to 63 lowercase letters, numbers and hyphens, with no hyphen at the start or end."
         case .usernameUnavailable:
             "That username isn't available. Try another."
+        case .registrationUnconfirmed:
+            "Your account may have been created. In a minute or two, sign in with your new passkey to check."
         default:
             nil
         }
@@ -186,6 +193,25 @@ public final class ArkavoClient: NSObject {
 
     /// Tells the system which passkeys identity no longer accepts.
     var credentialReporter: any PasskeyCredentialReporting = SystemPasskeyCredentialReporter()
+
+    /// The registrations this client left unconfirmed (#109), kept here as well as in `credentialStore`, so
+    /// a keychain that fails to save or read them never ends a passkey's window early.
+    var unconfirmedInMemory: [UnconfirmedRegistration] = []
+
+    /// App Attest for the registration preflight. A test installs a stub: none may make a real key, since
+    /// a device's App Attest key budget can't be reset.
+    var appAttester: any AppAttesting = LiveAppAttester()
+
+    /// The system passkey sheet for a registration: the request → the new passkey. A cancelled sheet
+    /// throws `ASAuthorizationError` (`.canceled`) unchanged.
+    lazy var registrationProvider: @MainActor (ASAuthorizationPlatformPublicKeyCredentialRegistrationRequest) async throws -> PasskeyRegistration = { [unowned self] request in
+        let credential = try await self.performRegistration(request: request)
+        return PasskeyRegistration(
+            credentialID: credential.credentialID,
+            rawClientDataJSON: credential.rawClientDataJSON,
+            rawAttestationObject: credential.rawAttestationObject
+        )
+    }
 
     /// This app's passkey session (authnz-rs #108): opened by `connect`'s
     /// passkey sign-in or by a registration, renewed by `renewSession()`,
@@ -1412,13 +1438,18 @@ public final class ArkavoClient: NSObject {
     /// for the relying party, and identity names the account in its reply. With an
     /// `account` it re-authenticates that account, and the sheet offers only its passkeys.
     ///
+    /// With `onlyCredential` (name-free only) the sheet offers just that passkey, and an assertion by
+    /// any other is never sent.
+    ///
     /// - Throws: `ArkavoError.authenticationFailed("User Not Found")` when the
     ///   scoped account no longer exists (the start's 500 `User Not Found`);
     ///   `ArkavoError.unknownPasskey` when identity does not know the picked
     ///   passkey (reported to the system first, best effort);
+    ///   `ArkavoError.registrationUnconfirmed` instead when that passkey's registration may still
+    ///   create its account (#109): it is kept, not reported;
     ///   `ArkavoError.invalidResponse` for any other refused start or unusable
     ///   options; the sheet's `ASAuthorizationError` unchanged.
-    func passkeyCeremony(account: UUID?) async throws -> AuthenticationReply {
+    func passkeyCeremony(account: UUID?, onlyCredential: Data? = nil) async throws -> AuthenticationReply {
         print("ArkavoClient.passkeyCeremony: start scoped=\(account != nil)")
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyID)
 
@@ -1456,9 +1487,12 @@ public final class ArkavoClient: NSObject {
         let assertionRequest = Self.passkeyAssertionRequest(
             provider: provider,
             challenge: challenge,
-            allowCredentialIDs: options.publicKey.publicKeyCredentialIDs
+            allowCredentialIDs: onlyCredential.map { [$0.base64URLEncodedString()] } ?? options.publicKey.publicKeyCredentialIDs
         )
         let assertion = try await assertionProvider(assertionRequest)
+        if let onlyCredential, assertion.credentialID != onlyCredential {
+            throw ArkavoError.authenticationFailed("Another passkey answered")
+        }
 
         var finishRequest = URLRequest(url: authURL.appendingPathComponent("authenticate"))
         finishRequest.httpMethod = "POST"
@@ -1476,6 +1510,8 @@ public final class ArkavoClient: NSObject {
         ]
         finishRequest.httpBody = try JSONSerialization.data(withJSONObject: parameters)
 
+        // identity looks the passkey up after this, which is when a registration window is judged (#109).
+        let finishSentAt = passkeySessions.now()
         let (replyData, finishResponse) = try await httpData(finishRequest)
         guard let finishHTTPResponse = finishResponse as? HTTPURLResponse else {
             throw ArkavoError.authenticationFailed("Invalid response from server")
@@ -1486,10 +1522,14 @@ public final class ArkavoClient: NSObject {
         case 200 ... 299:
             break
         // Only identity's own refusal reports the passkey: a 404 from anywhere
-        // else must not remove a passkey from the person's device.
+        // else must not remove a passkey from the person's device. Nor does
+        // identity's own while a registration may still create its account.
         case 404 where replyText == "Unknown Passkey":
-            await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: assertion.credentialID)
-            throw ArkavoError.unknownPasskey
+            try await refuseUnknownPasskey(assertion.credentialID, sentAt: finishSentAt)
+        case 503 where Self.errorCode(from: replyData) == "registration_pending":
+            try refusePendingRegistration(
+                assertion.credentialID, retryAfter: finishHTTPResponse.value(forHTTPHeaderField: "Retry-After")
+            )
         // Unreachable from this client: the start sends no X-Auth-Token, and a scoped finish answers a foreign handle with 400.
         case 403:
             throw ArkavoError.authenticationFailed("Passkey belongs to another account")
@@ -1504,6 +1544,8 @@ public final class ArkavoClient: NSObject {
         guard let handle = json?["handle"] as? String, !handle.isEmpty else {
             throw ArkavoError.authenticationFailed("No account handle received")
         }
+        // Signed in: the passkey's account exists, whatever a registration left unconfirmed.
+        forgetUnconfirmed(assertion.credentialID)
         return AuthenticationReply(token: token, handle: handle)
     }
 
@@ -1768,9 +1810,20 @@ public final class ArkavoClient: NSObject {
     /// account UUID: that throws.
     ///
     /// The caller stores the token and handle, as after `registerUser`.
+    ///
+    /// When identity's answer to the registration is lost, or doesn't say whether it created the
+    /// account (#109), this signs in with the new passkey to find out (one more prompt, no account
+    /// picker): the account found ends signed in as above. When that can't tell yet, it throws
+    /// `registrationUnconfirmed`; the passkey is kept, and `confirmRegistration()` finds out later.
+    /// A registration identity refused before creating anything reports its passkey to the system,
+    /// so the sheet stops offering a passkey that has no account.
     public func registerAccount(handle: String, did: String) async throws -> Registration {
-        let registrationToken = try await createAccount(handle: handle, did: did)
-        return try await finishRegistration(registrationToken: registrationToken, registeredAt: passkeySessions.now())
+        switch try await createAccount(handle: handle, did: did) {
+        case let .registered(registrationToken, registeredAt):
+            return try await finishRegistration(registrationToken: registrationToken, registeredAt: registeredAt)
+        case let .signedIn(registration, _):
+            return registration
+        }
     }
 
     /// Creates an account with a new passkey and returns a token for it.
@@ -1780,8 +1833,20 @@ public final class ArkavoClient: NSObject {
     /// platform refuses that token and nothing can renew it, so the app is signed in only in part.
     @available(*, deprecated, message: "Use registerAccount(handle:did:): it says when a registration opened no session, so the app can ask for a passkey sign-in instead of carrying on with a token the platform refuses (#108).")
     public func registerUser(handle: String, did: String) async throws -> String {
-        let registrationToken = try await createAccount(handle: handle, did: did)
-        return await legacyRegistrationToken(registrationToken: registrationToken, registeredAt: passkeySessions.now())
+        switch try await createAccount(handle: handle, did: did) {
+        case let .registered(registrationToken, registeredAt):
+            return await legacyRegistrationToken(registrationToken: registrationToken, registeredAt: registeredAt)
+        case let .signedIn(registration, signInToken):
+            return registration.token ?? signInToken
+        }
+    }
+
+    /// How a registration that identity didn't refuse ended.
+    enum CreatedAccount {
+        /// identity created the account: its registration token, and when `POST /register` answered.
+        case registered(token: String, at: Date)
+        /// Its answer was lost or said nothing, and a sign-in with the new passkey found the account.
+        case signedIn(Registration, signInToken: String)
     }
 
     /// What a registration comes to once identity has created the account: the session opened with
@@ -1802,8 +1867,8 @@ public final class ArkavoClient: NSObject {
         return registration?.token ?? registrationToken
     }
 
-    /// The App Attest preflight and the WebAuthn registration ceremony: the new account's registration token.
-    private func createAccount(handle: String, did: String) async throws -> String {
+    /// The App Attest preflight and the WebAuthn registration ceremony: how the new account came to be.
+    private func createAccount(handle: String, did: String) async throws -> CreatedAccount {
         guard !isDeletingAccount else { throw ArkavoError.invalidState }
         // identity refuses these names before it looks for a ticket, so checking them here,
         // ahead of the preflight, spends no App Attest key on a name it would refuse (#65).
@@ -1840,7 +1905,7 @@ public final class ArkavoClient: NSObject {
     /// `registerUser` so the ticket-expiry retry re-runs the whole thing —
     /// including a fresh challenge — instead of replaying a credential
     /// request built against options tied to the expired ticket.
-    private func performRegistrationCeremony(handle: String, did: String) async throws -> String {
+    private func performRegistrationCeremony(handle: String, did: String) async throws -> CreatedAccount {
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyID)
 
         let registrationOptions = try await fetchRegistrationOptions(
@@ -1867,7 +1932,7 @@ public final class ArkavoClient: NSObject {
         )
 
         print("Credential request created, calling performRegistration")
-        let credential = try await performRegistration(request: credentialRequest)
+        let credential = try await registrationProvider(credentialRequest)
         print("performRegistration succeeded, completing registration")
         return try await completeRegistration(
             credential: credential,
@@ -1930,7 +1995,7 @@ public final class ArkavoClient: NSObject {
             throw ArkavoError.invalidURL
         }
 
-        let (data, response) = try await Self.http3Data(from: url)
+        let (data, response) = try await httpData(URLRequest(url: url))
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw ArkavoError.invalidResponse
@@ -1981,11 +2046,13 @@ public final class ArkavoClient: NSObject {
     }
 
     private func completeRegistration(
-        credential: ASAuthorizationPlatformPublicKeyCredentialRegistration,
+        credential: PasskeyRegistration,
         handle: String,
         did: String
-    ) async throws -> String {
+    ) async throws -> CreatedAccount {
         guard let attestationObject = credential.rawAttestationObject else {
+            // Nothing is sent, so the passkey has no account.
+            await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credential.credentialID)
             throw ArkavoError.authenticationFailed("Missing attestation object in registration credential")
         }
 
@@ -2010,34 +2077,59 @@ public final class ArkavoClient: NSObject {
 
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
 
-        let (data, response) = try await Self.http3Data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw ArkavoError.authenticationFailed("No HTTP response received")
+        // From here the account may exist: only identity's own refusals before any
+        // write say it doesn't (#109).
+        let answer: (data: Data, response: URLResponse)
+        do {
+            answer = try await httpData(request)
+        } catch {
+            // No answer: the request may have reached identity.
+            return try await settleRegistration(.unknown(created: false), credential: credential, failure: error)
         }
-
-        // The App Attest ticket backing this registration lives in the
-        // session and has a short TTL. A 403 here (distinct from the
-        // register-attest 403, which is a lifetime cap) means the ticket
-        // expired between attest and finish — the caller re-attests and
-        // retries the ceremony once.
-        if httpResponse.statusCode == 403 {
-            throw RegistrationTicketExpired()
+        guard let httpResponse = answer.response as? HTTPURLResponse else {
+            return try await settleRegistration(
+                .unknown(created: false), credential: credential,
+                failure: ArkavoError.authenticationFailed("No HTTP response received")
+            )
         }
-
-        guard let token = httpResponse.value(forHTTPHeaderField: "X-Auth-Token") else {
-            // If we got an error response, try to parse it
-            if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let errorMessage = errorJson["error"] as? String
-            {
-                throw ArkavoError.authenticationFailed(errorMessage)
-            }
-            throw ArkavoError.authenticationFailed("No authentication token received")
-        }
-
+        print("ArkavoClient.completeRegistration: status=\(httpResponse.statusCode)")
         // Token is a base64url-encoded CWT (CBOR tag 61 wrapping COSE_Sign1).
         // No client-side format gate — server is the authority. Trim padding/whitespace just in case.
-        return token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = httpResponse.value(forHTTPHeaderField: "X-Auth-Token")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let failure = ArkavoError.authenticationFailed(Self.errorCode(from: answer.data) ?? "No authentication token received")
+        return try await settleRegistration(
+            Self.registrationFinish(status: httpResponse.statusCode, body: answer.data, token: token),
+            credential: credential, failure: failure
+        )
+    }
+
+    /// Acts on identity's answer to `POST /register` (`finish`), which ended just now.
+    private func settleRegistration(_ finish: RegistrationFinish, credential: PasskeyRegistration,
+                                    failure: Error) async throws -> CreatedAccount {
+        let endedAt = passkeySessions.now()
+        switch finish {
+        case let .created(token):
+            return .registered(token: token, at: endedAt)
+        case .ticketRefused:
+            // The App Attest ticket backing this registration lives in the
+            // session and has a short TTL. A 403 here (distinct from the
+            // register-attest 403, which is a lifetime cap) means the ticket
+            // expired between attest and finish — the caller re-attests and
+            // retries the ceremony once. This passkey has no account.
+            await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credential.credentialID)
+            throw RegistrationTicketExpired()
+        case let .refused(reportsPasskey):
+            if reportsPasskey {
+                await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credential.credentialID)
+            }
+            throw failure
+        case let .unknown(created):
+            print("ArkavoClient.completeRegistration: the answer doesn't say whether the account exists; signing in to find out")
+            let (registration, signInToken) = try await recoverRegistration(
+                credentialID: credential.credentialID, endedAt: endedAt, created: created, failure: failure
+            )
+            return .signedIn(registration, signInToken: signInToken)
+        }
     }
 
     /// Signals that the App Attest ticket backing this registration attempt
@@ -2064,15 +2156,15 @@ public final class ArkavoClient: NSObject {
     // `device-check/assert`, but no client-side assertion flow calls
     // them, so for now this persist only preserves the option.
     //
-    // Like the Apple-link flow above, these calls stay on `Self.http3Data`
-    // (`identitySession`) so the session cookie set by step 1 is replayed
-    // automatically in step 3 and in the `register/:username` calls that
-    // follow.
+    // Like the Apple-link flow above, these calls go through `httpData`, whose
+    // transport is `identitySession`, so the session cookie set by step 1 is
+    // replayed automatically in step 3 and in the `register/:username` calls
+    // that follow.
 
     private func performAttestationPreflight() async throws {
         let challenge = try await fetchDeviceAttestChallenge()
 
-        let result = try await AppAttestPreflight().keyAndAttestation(challenge: challenge)
+        let result = try await AppAttestPreflight(attester: appAttester).keyAndAttestation(challenge: challenge)
 
         try await submitAttestation(
             keyID: result.keyID,
@@ -2089,7 +2181,7 @@ public final class ArkavoClient: NSObject {
         // back yet (there is no client-side assertion flow). A Keychain
         // failure is worth a log, not a lost registration.
         do {
-            try KeychainManager.saveDeviceAttestKeyID(result.keyID)
+            try credentialStore.saveDeviceAttestKeyID(result.keyID)
         } catch {
             print("Failed to persist device attest key_id (registration continues): \(error)")
         }
@@ -2097,7 +2189,7 @@ public final class ArkavoClient: NSObject {
 
     private func fetchDeviceAttestChallenge() async throws -> String {
         let url = authURL.appendingPathComponent("device-check/register-challenge")
-        let (data, response) = try await Self.http3Data(from: url)
+        let (data, response) = try await httpData(URLRequest(url: url))
 
         guard let httpResponse = response as? HTTPURLResponse,
               (200 ... 299).contains(httpResponse.statusCode)
@@ -2123,7 +2215,7 @@ public final class ArkavoClient: NSObject {
             "client_data_hash": clientDataHash.base64EncodedString(),
         ])
 
-        let (data, response) = try await Self.http3Data(for: request)
+        let (data, response) = try await httpData(request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw AppAttestError.attestationRejected("register-attest: no HTTP response received")
@@ -2991,6 +3083,13 @@ struct PasskeyAssertion: Sendable, Equatable {
     let rawAuthenticatorData: Data
     let signature: Data
     let userID: Data?
+}
+
+/// The passkey a registration made, as `POST /register` sends it.
+struct PasskeyRegistration: Sendable, Equatable {
+    let credentialID: Data
+    let rawClientDataJSON: Data
+    let rawAttestationObject: Data?
 }
 
 /// identity's reply to a passkey ceremony: the auth CWT and the account's handle.

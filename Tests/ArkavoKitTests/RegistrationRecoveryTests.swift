@@ -1,0 +1,592 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import XCTest
+@testable import ArkavoSocial
+
+/// A whole registration (`registerAccount`) against scripted identity replies, a scripted App Attest
+/// and a scripted passkey sheet (#109). No test makes a real App Attest key or passkey.
+@MainActor
+final class RegistrationRecoveryTests: XCTestCase {
+    static let account = UUID(uuidString: "6F9619FF-8B86-4011-B42D-00C04FC964FF")!
+    static let registrationToken = TestCWT.token(sub: account.uuidString.lowercased(), cti: [9])
+    static let challenge = "YXR0ZXN0LWNoYWxsZW5nZQ"
+
+    static let attestChallenge: ScriptedHTTP.Outcome = .status(200, #"{"challenge":"\#(challenge)"}"#)
+    static let attestAccepted: ScriptedHTTP.Outcome = .status(200, "{}")
+    static var registrationOptions: ScriptedHTTP.Outcome {
+        let userID = withUnsafeBytes(of: account.uuid) { Data($0) }.base64URLEncodedString()
+        return .status(200, """
+        {"publicKey":{"challenge":"cmVnaXN0ZXI","rp":{"name":"Arkavo","id":"identity.example.test"},\
+        "user":{"id":"\(userID)","name":"alice","displayName":"alice"},\
+        "pubKeyCredParams":[{"alg":-7,"type":"public-key"}]}}
+        """)
+    }
+    static let registered: ScriptedHTTP.Outcome = .answer(200, "{}", headers: ["X-Auth-Token": registrationToken])
+    /// The session open after a registration, refused: the registration ends without a session.
+    static let openRefused: ScriptedHTTP.Outcome = .status(401, #"{"error":"passkey_assertion_required"}"#)
+
+    /// The requests one preflight and one ceremony send, up to the finish.
+    static let ceremonyPaths = ["/device-check/register-challenge", "/device-check/register-attest", "/register/alice", "/register"]
+
+    static let signInToken = TestCWT.token(sub: account.uuidString.lowercased(), cti: [7])
+    static let signInOptions: ScriptedHTTP.Outcome = .status(200, #"{"publicKey":{"challenge":"c2lnbi1pbg","rpId":"identity.example.test"}}"#)
+    static let signedIn: ScriptedHTTP.Outcome = .status(200, #"{"token":"\#(signInToken)","handle":"alice"}"#)
+    static let unknownPasskey: ScriptedHTTP.Outcome = .status(404, "Unknown Passkey")
+    /// A recovery sign-in that finds the account, ending without a session.
+    static let recovered = [signInOptions, signedIn, openRefused]
+    static let signInPaths = ["/authenticate", "/authenticate"]
+
+    let clock = TestClock(Date(timeIntervalSince1970: 1_790_000_000))
+    let client = makeTestClient()
+    let attester = ScriptedAttester()
+    let store = FakeCredentialStore()
+    let reporter = RecordingReporter()
+    var registrations = ScriptedRegistrations()
+    var http = ScriptedHTTP([])
+    /// Each sign-in sheet's request, and the passkey that answers each (the registration's first by default).
+    var signInRequests: [ASAuthorizationPlatformPublicKeyCredentialAssertionRequest] = []
+    var signInAnswers: [Result<Data, Error>] = []
+
+    override func setUp() async throws {
+        client.appAttester = attester
+        client.credentialStore = store
+        client.credentialReporter = reporter
+        client.passkeySessions = PasskeySessions(store: InMemorySessionStore(), keys: SoftwareSessionKeys(), now: clock.read)
+        client.assertionProvider = { [unowned self] request in
+            signInRequests.append(request)
+            let credentialID = try signInAnswers.isEmpty ? ScriptedRegistrations.credentialID(1) : signInAnswers.removeFirst().get()
+            return PasskeyAssertion(
+                credentialID: credentialID, rawClientDataJSON: Data("{}".utf8), rawAuthenticatorData: Data([0]),
+                signature: Data([1]), userID: withUnsafeBytes(of: Self.account.uuid) { Data($0) }
+            )
+        }
+    }
+
+    /// The registration's requests up to a finish answered with `finish`.
+    func scriptFinish(_ finish: ScriptedHTTP.Outcome, then rest: [ScriptedHTTP.Outcome] = []) {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, finish] + rest)
+    }
+
+    var reported: [Data] { reporter.unknown.map(\.credentialID) }
+
+    func expectUnconfirmed(retryAfter: Date, _ body: () async throws -> some Any,
+                           file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            _ = try await body()
+            XCTFail("expected registrationUnconfirmed", file: file, line: line)
+        } catch let ArkavoError.registrationUnconfirmed(date) {
+            XCTAssertEqual(date, retryAfter, file: file, line: line)
+        } catch {
+            XCTFail("wrong error: \(error)", file: file, line: line)
+        }
+    }
+
+    func script(_ outcomes: [ScriptedHTTP.Outcome], registrationErrors: [Error?] = []) {
+        http = ScriptedHTTP(outcomes)
+        client.httpData = http.perform
+        registrations = ScriptedRegistrations(errors: registrationErrors)
+        client.registrationProvider = registrations.perform
+    }
+
+    func register() async throws -> Registration {
+        try await client.registerAccount(handle: "alice", did: "did:key:z6Mktest")
+    }
+
+    static func body(of request: URLRequest) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+    }
+
+    // MARK: - The seams (no change in behaviour)
+
+    func testARegistrationRunsThePreflightTheCeremonyAndTheFinishThroughTheSeams() async throws {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, Self.registered, Self.openRefused])
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil))
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + ["/session"])
+        XCTAssertEqual(attester.keysMade, 1)
+        XCTAssertEqual(attester.attestedHashes, [Data(SHA256.hash(data: Data(Self.challenge.utf8)))])
+        XCTAssertEqual(store.deviceAttestKeyIDs, ["key-1"])
+        XCTAssertEqual(Self.body(of: http.requests[1])["key_id"] as? String, "key-1")
+        XCTAssertEqual(registrations.requests.count, 1)
+        XCTAssertEqual(registrations.requests.first?.name, "alice")
+        let finish = Self.body(of: http.requests[3])
+        XCTAssertEqual(finish["id"] as? String, ScriptedRegistrations.credentialID(1).base64URLEncodedString())
+        XCTAssertEqual(finish["handle"] as? String, "alice")
+        XCTAssertEqual(finish["did"] as? String, "did:key:z6Mktest")
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// A cancelled sheet sends no finish and reports nothing: no passkey was made.
+    func testACancelledSheetEndsTheRegistrationWithNothingToReport() async {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions],
+               registrationErrors: [ASAuthorizationError(.canceled)])
+
+        do {
+            _ = try await register()
+            XCTFail("expected the sheet's error")
+        } catch let error as ASAuthorizationError {
+            XCTAssertEqual(error.code, .canceled)
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(http.requests.map(\.url?.path), Array(Self.ceremonyPaths.dropLast()))
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    // MARK: - identity's answer to the finish
+
+    func testTheFinishIsClassifiedByIdentitysOwnAnswers() {
+        let account = Data(ArkavoClient.accountExistsText.utf8)
+        let table: [(Int, String, String?, RegistrationFinish)] = [
+            (200, "{}", "tok", .created(token: "tok")),
+            (200, "{}", nil, .unknown(created: false)),
+            (201, "{}", "", .unknown(created: false)),
+            (400, "WebAuthn operation failed: x", nil, .refused(reportsPasskey: true)),
+            (400, "", nil, .refused(reportsPasskey: true)),
+            (403, #"{"error":"ticket_expired"}"#, nil, .ticketRefused),
+            (403, "Device attestation required", nil, .ticketRefused),
+            (409, "Username is not available", nil, .refused(reportsPasskey: true)),
+            (415, "", nil, .refused(reportsPasskey: true)),
+            (422, "Failed to deserialize the JSON body", nil, .refused(reportsPasskey: true)),
+            (429, #"{"error":"rate_limited"}"#, nil, .refused(reportsPasskey: true)),
+            (429, "", nil, .unknown(created: false)),
+            (500, "Deserializing Session failed: x", nil, .refused(reportsPasskey: true)),
+            (500, "Deserializing Session failed", nil, .refused(reportsPasskey: true)), // identity 0.52.0
+            (500, "Deserializing Session failedx", nil, .unknown(created: false)),
+            (500, "Session operation failed: x", nil, .refused(reportsPasskey: true)),
+            (401, String(decoding: account, as: UTF8.self), nil, .refused(reportsPasskey: false)), // stored before 0.53.1
+            (401, "CWT error: bad key", nil, .unknown(created: false)), // stored before 0.53.1
+            (401, "", nil, .unknown(created: false)),
+            (500, "Corrupt Session", nil, .unknown(created: false)), // a repeated delivery gets it
+            (500, "Missing token", nil, .unknown(created: false)), // before 0.53.1, after the account write
+            (500, "Service setup incomplete: credentials table not configured", nil, .unknown(created: false)),
+            (503, #"{"error":"timeout"}"#, nil, .unknown(created: false)),
+            (503, #"{"error":"registration_pending"}"#, nil, .unknown(created: false)),
+            (500, "Database operation failed: timeout", nil, .unknown(created: false)),
+            (500, #"{"error":"registered","message":"Account created; sign in"}"#, nil, .unknown(created: true)),
+            (502, "<html>", nil, .unknown(created: false)),
+            (404, "", nil, .unknown(created: false)),
+            (429, "", nil, .unknown(created: false)),
+        ]
+        for (status, body, token, expected) in table {
+            XCTAssertEqual(ArkavoClient.registrationFinish(status: status, body: Data(body.utf8), token: token), expected, "\(status) \(body)")
+        }
+    }
+
+    func testAnUnknownPasskeyIsFinalOnlyOutsideAnUnconfirmedRegistrationsWindow() {
+        let now = clock.now
+        let pending = UnconfirmedRegistration(credentialID: Data([1]), notBefore: now.addingTimeInterval(1), created: false)
+        XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(nil, at: now))
+        XCTAssertFalse(ArkavoClient.unknownPasskeyIsFinal(pending, at: now))
+        XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(pending, at: now.addingTimeInterval(1)))
+        var created = pending
+        created.created = true
+        let day = ArkavoClient.createdAccountGrace
+        XCTAssertEqual(day, 86400)
+        XCTAssertFalse(ArkavoClient.unknownPasskeyIsFinal(created, at: now.addingTimeInterval(day)))
+        XCTAssertTrue(ArkavoClient.unknownPasskeyIsFinal(created, at: now.addingTimeInterval(1 + day)), "no record pins a passkey forever")
+    }
+
+    // MARK: - (b) Refused before any write
+
+    func testAWebAuthnRefusalReportsThePasskeyAndSignsNothingIn() async {
+        scriptFinish(.status(400, "WebAuthn operation failed: bad attestation"))
+
+        do {
+            _ = try await register()
+            XCTFail("expected a failure")
+        } catch ArkavoError.authenticationFailed {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths)
+        XCTAssertTrue(signInRequests.isEmpty)
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+    }
+
+    /// The ticket retry reports the first passkey before it makes the second.
+    func testATicketRefusalReportsThePasskeyThenRepeatsTheCeremonyOnce() async throws {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, .status(403, #"{"error":"ticket_expired"}"#),
+                Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, Self.registered, Self.openRefused])
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration.account, Self.account)
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertEqual(attester.keysMade, 2)
+        XCTAssertEqual(registrations.requests.count, 2)
+        XCTAssertTrue(signInRequests.isEmpty)
+    }
+
+    /// Every answer that means nothing was stored, on every identity version, reports the passkey.
+    func testAnswersThatMeanNothingWasStoredReportThePasskey() async {
+        for finish: ScriptedHTTP.Outcome in [
+            .status(409, "Username is not available"),
+            .answer(429, #"{"error":"rate_limited"}"#, headers: ["Retry-After": "30"]),
+            .status(422, "Failed to deserialize the JSON body"),
+            .status(500, "Session operation failed: redis"),
+            .status(500, "Deserializing Session failed: bad"),
+        ] {
+            let before = reporter.unknown.count
+            scriptFinish(finish)
+            do {
+                _ = try await register()
+                XCTFail("expected a failure: \(finish)")
+            } catch ArkavoError.authenticationFailed {
+                // expected
+            } catch {
+                XCTFail("wrong error: \(error)")
+            }
+            XCTAssertEqual(reporter.unknown.count, before + 1, "\(finish)")
+            XCTAssertTrue(signInRequests.isEmpty, "\(finish)")
+            XCTAssertTrue(store.unconfirmed.isEmpty, "\(finish)")
+        }
+    }
+
+    /// 401 `Account exists…` could follow a retried write that stored the passkey before identity 0.53.1:
+    /// refused, but the passkey is kept.
+    func testAnAccountExistsRefusalKeepsThePasskey() async {
+        scriptFinish(.status(401, ArkavoClient.accountExistsText))
+        do {
+            _ = try await register()
+            XCTFail("expected a failure")
+        } catch ArkavoError.authenticationFailed {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertTrue(signInRequests.isEmpty)
+    }
+
+    func testAPasskeyWithoutAnAttestationIsReportedAndNothingIsSent() async {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions])
+        client.registrationProvider = { _ in
+            PasskeyRegistration(credentialID: Data([0x42]), rawClientDataJSON: Data(), rawAttestationObject: nil)
+        }
+
+        do {
+            _ = try await register()
+            XCTFail("expected a failure")
+        } catch {}
+        XCTAssertEqual(reported, [Data([0x42])])
+        XCTAssertEqual(http.requests.map(\.url?.path), Array(Self.ceremonyPaths.dropLast()))
+    }
+
+    // MARK: - (a) An answer that doesn't say
+
+    func testALostAnswerIsRecoveredByASignInLimitedToTheNewPasskey() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: Self.recovered)
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration, Registration(account: Self.account, token: nil, expiresAt: nil))
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + Self.signInPaths + ["/session"])
+        let start = try XCTUnwrap(http.requests[4].url)
+        XCTAssertNil(URLComponents(url: start, resolvingAgainstBaseURL: false)?.queryItems, "never scoped to an account")
+        XCTAssertEqual(signInRequests.count, 1)
+        XCTAssertEqual(signInRequests[0].allowedCredentials.map(\.credentialID), [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+    }
+
+    /// Every answer that doesn't say whether the account exists is recovered the same way.
+    func testAnswersThatDontSayAreRecovered() async throws {
+        for finish: ScriptedHTTP.Outcome in [
+            .status(200, "{}"), // no token
+            .status(401, "CWT error: bad key"),
+            .status(500, "Missing token"),
+            .status(500, "Corrupt Session"),
+            .status(500, "Database operation failed: timeout"),
+            .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "10"]),
+            .status(502, "<html>bad gateway</html>"),
+            .status(500, #"{"error":"registered","message":"Account created; sign in"}"#),
+            .failure(URLError(.networkConnectionLost)),
+        ] {
+            signInRequests = []
+            scriptFinish(finish, then: Self.recovered)
+
+            let registration = try await register()
+
+            XCTAssertEqual(registration.account, Self.account, "\(finish)")
+            XCTAssertEqual(signInRequests.count, 1, "\(finish)")
+            XCTAssertTrue(reporter.unknown.isEmpty, "\(finish)")
+        }
+    }
+
+    /// Deprecated itself so that calling the deprecated `registerUser` does not warn.
+    @available(*, deprecated)
+    func testRegisterUserHandsOutTheSignInTokenWhenARecoveredRegistrationHasNoSession() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: Self.recovered)
+
+        let token = try await client.registerUser(handle: "alice", did: "did:key:z6Mktest")
+
+        XCTAssertEqual(token, Self.signInToken)
+    }
+
+    // MARK: - (a) The 90 s window
+
+    /// identity can still create the account up to 90 s after the finish ended: a 404 before then is
+    /// not final, and the passkey is kept.
+    func testA404InsideTheWindowLeavesTheRegistrationUnconfirmedAndThePasskeyKept() async {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(store.unconfirmed, [
+            UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false),
+        ])
+    }
+
+    func testConfirmRegistrationAt89sKeepsThePasskeyAndAt91sReportsItOnce() async {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+
+        clock.now = deadline.addingTimeInterval(-1)
+        script([Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: deadline) { try await client.confirmRegistration() }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(store.unconfirmed.count, 1)
+
+        clock.now = deadline.addingTimeInterval(1)
+        script([Self.signInOptions, Self.unknownPasskey])
+        do {
+            _ = try await client.confirmRegistration()
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected: the account was never created
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+        XCTAssertEqual(signInRequests.map { $0.allowedCredentials.map(\.credentialID) }, Array(repeating: [ScriptedRegistrations.credentialID(1)], count: 3))
+    }
+
+    func testConfirmRegistrationEndsSignedInWhenTheAccountWasCreated() async throws {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+        script(Self.recovered)
+
+        let registration = try await client.confirmRegistration()
+
+        XCTAssertEqual(registration.account, Self.account)
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    func testConfirmRegistrationWithNothingUnconfirmedIsAnInvalidState() async {
+        do {
+            _ = try await client.confirmRegistration()
+            XCTFail("expected invalidState")
+        } catch ArkavoError.invalidState {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+    }
+
+    /// An ordinary sign-in (as `connect` runs it) that picks the kept passkey inside its window reports
+    /// nothing either, and nor does another client on the same keychain.
+    func testAnOrdinarySignInInsideTheWindowKeepsThePasskey() async {
+        let deadline = clock.now.addingTimeInterval(90)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false)]
+
+        for signer in [client, makeTestClient()] {
+            signer.credentialStore = store
+            signer.credentialReporter = reporter
+            signer.passkeySessions = client.passkeySessions
+            signer.assertionProvider = client.assertionProvider
+            script([Self.signInOptions, Self.unknownPasskey])
+            signer.httpData = http.perform
+            await expectUnconfirmed(retryAfter: deadline) { try await signer.passkeyCeremony(account: nil) }
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+
+        clock.now = deadline
+        script([Self.signInOptions, Self.unknownPasskey])
+        do {
+            _ = try await client.passkeyCeremony(account: nil)
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+    }
+
+    /// A passkey another registration left unconfirmed isn't touched by a sign-in with a different one.
+    func testAnotherPasskeysUnknownAnswerIsFinalAtOnce() async {
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: Data([0x77]), notBefore: clock.now.addingTimeInterval(90), created: false)]
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        do {
+            _ = try await client.passkeyCeremony(account: nil)
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertEqual(store.unconfirmed.count, 1)
+    }
+
+    func testAnAssertionByAnotherPasskeyIsNeverSent() async {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions])
+        signInAnswers = [.success(Data([0x99]))]
+
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + ["/authenticate"])
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    func testACancelledRecoverySheetLeavesTheRegistrationUnconfirmed() async {
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions])
+        signInAnswers = [.failure(ASAuthorizationError(.canceled))]
+
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(store.unconfirmed.count, 1)
+    }
+
+    // MARK: - The window never ends early
+
+    /// A keychain that loses the record: this client still holds it.
+    func testALostSaveStillKeepsThePasskeyInsideTheWindow() async {
+        store.unconfirmedSavesFail = true
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+        script([Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: deadline) { try await client.confirmRegistration() }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+    }
+
+    /// A keychain that can't be read: a passkey is never reported on a guess.
+    func testAnUnreadableKeychainReportsNothing() async {
+        store.unconfirmedUnreadable = true
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        do {
+            _ = try await client.passkeyCeremony(account: nil)
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected: the sign-in still fails as before
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// A keychain that can't be read is never written over: the windows it holds for other passkeys stay.
+    func testAnUnreadableKeychainKeepsOtherPasskeysWindows() async {
+        let other = UnconfirmedRegistration(credentialID: Data([0x77]), notBefore: clock.now.addingTimeInterval(60), created: false)
+        store.unconfirmed = [other]
+        store.unconfirmedUnreadable = true
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.unknownPasskey])
+
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+
+        store.unconfirmedUnreadable = false
+        XCTAssertEqual(store.unconfirmed, [other])
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// identity looked the passkey up after the finish was sent, so that is when the window is judged:
+    /// sent a second before the mark and answered after it, the 404 is not final.
+    func testTheWindowIsJudgedWhenTheSignInsFinishWasSent() async {
+        let deadline = clock.now.addingTimeInterval(90)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: deadline, created: false)]
+        clock.now = deadline.addingTimeInterval(-1)
+        script([Self.signInOptions, Self.unknownPasskey])
+        let scripted = http.perform
+        client.httpData = { [clock] request in
+            if request.httpMethod == "POST" { clock.now = deadline.addingTimeInterval(5) }
+            return try await scripted(request)
+        }
+
+        await expectUnconfirmed(retryAfter: deadline.addingTimeInterval(5)) { try await client.passkeyCeremony(account: nil) }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// The common outcome: the lost answer's account is found, and the registration ends with a session.
+    func testARecoveredRegistrationOpensASessionAndHandsOutItsFirstRenewal() async throws {
+        let opened = #"{"sessionId":"0f0e0d0c-0b0a-8908-8706-050403020100","credential":"1.Zmlyc3Q","sessionExpiresAt":1790086400,"idleTimeoutSeconds":3960}"#
+        let renewed = #"{"token":"renewed-token","expiresAt":1790003600,"credential":"2.c2Vjb25k","sessionExpiresAt":1790086400}"#
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, Self.signedIn, .status(201, opened), .status(200, renewed)])
+
+        let registration = try await register()
+
+        XCTAssertEqual(registration, Registration(
+            account: Self.account, token: "renewed-token", expiresAt: Date(timeIntervalSince1970: 1_790_003_600)
+        ))
+        XCTAssertTrue(registration.hasSession)
+        XCTAssertEqual(http.requests.map(\.url?.path), Self.ceremonyPaths + Self.signInPaths + ["/session", "/session/refresh"])
+        XCTAssertEqual(http.requests[6].value(forHTTPHeaderField: "X-Auth-Token"), Self.signInToken)
+    }
+
+    // MARK: - identity 0.54.0
+
+    /// 500 `registered`: the account was created, so no 404 is ever final for its passkey.
+    /// 500 `registered`: the account was created, so a 404 for its passkey is not final for a day past
+    /// its window; after that it means the account is gone.
+    func testARegisteredAnswerKeepsThePasskeyForADayPastItsWindow() async {
+        scriptFinish(.status(500, #"{"error":"registered","message":"Account created; sign in"}"#),
+                     then: [Self.signInOptions, Self.unknownPasskey])
+        let deadline = clock.now.addingTimeInterval(90)
+        await expectUnconfirmed(retryAfter: deadline) { try await register() }
+
+        clock.now = deadline.addingTimeInterval(ArkavoClient.createdAccountGrace - 1)
+        script([Self.signInOptions, Self.unknownPasskey])
+        await expectUnconfirmed(retryAfter: clock.now) { try await client.confirmRegistration() }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(store.unconfirmed.first?.created, true)
+
+        clock.now = deadline.addingTimeInterval(ArkavoClient.createdAccountGrace)
+        script([Self.signInOptions, Self.unknownPasskey])
+        do {
+            _ = try await client.confirmRegistration()
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+    }
+
+    /// 503 `registration_pending`: wait `Retry-After`, keep the passkey.
+    func testAPendingAnswerWaitsRetryAfterAndKeepsThePasskey() async {
+        let pending: ScriptedHTTP.Outcome = .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "120"])
+        scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, pending])
+
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(120)) { try await register() }
+
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(120))
+
+        // A shorter wait never brings the 90 s mark forward.
+        store.unconfirmed = []
+        scriptFinish(.failure(URLError(.timedOut)), then: [
+            Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "5"]),
+        ])
+        await expectUnconfirmed(retryAfter: clock.now.addingTimeInterval(90)) { try await register() }
+    }
+}

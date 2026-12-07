@@ -37,11 +37,14 @@ final class RegistrationUsernameTests: XCTestCase {
     /// An unreachable identity: a regression that let the name through would fail on the network,
     /// not hang, and never with the username errors asserted here.
     private func makeClient() -> ArkavoClient {
-        ArkavoClient(
+        let client = ArkavoClient(
             authURL: URL(string: "https://127.0.0.1:9")!,
             websocketURL: URL(string: "wss://127.0.0.1:9")!,
             relyingPartyID: "identity.arkavo.net"
         )
+        client.appAttester = RefusingAttester()
+        client.credentialStore = FakeCredentialStore()
+        return client
     }
 
     func testAnInvalidUsernameIsRefusedBeforeAnyRequest() async {
