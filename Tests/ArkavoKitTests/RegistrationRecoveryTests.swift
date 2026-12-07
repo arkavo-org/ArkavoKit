@@ -148,12 +148,21 @@ final class RegistrationRecoveryTests: XCTestCase {
             (400, "", nil, .refused(reportsPasskey: true)),
             (403, #"{"error":"ticket_expired"}"#, nil, .ticketRefused),
             (403, "Device attestation required", nil, .ticketRefused),
-            (409, "Username is not available", nil, .refused(reportsPasskey: false)),
-            (401, String(decoding: account, as: UTF8.self), nil, .refused(reportsPasskey: false)),
-            (401, "CWT error: bad key", nil, .unknown(created: false)), // after the account write
+            (409, "Username is not available", nil, .refused(reportsPasskey: true)),
+            (415, "", nil, .refused(reportsPasskey: true)),
+            (422, "Failed to deserialize the JSON body", nil, .refused(reportsPasskey: true)),
+            (429, #"{"error":"rate_limited"}"#, nil, .refused(reportsPasskey: true)),
+            (429, "", nil, .unknown(created: false)),
+            (500, "Deserializing Session failed: x", nil, .refused(reportsPasskey: true)),
+            (500, "Session operation failed: x", nil, .refused(reportsPasskey: true)),
+            (401, String(decoding: account, as: UTF8.self), nil, .refused(reportsPasskey: false)), // stored before 0.53.1
+            (401, "CWT error: bad key", nil, .unknown(created: false)), // stored before 0.53.1
             (401, "", nil, .unknown(created: false)),
-            (500, "Corrupt Session", nil, .refused(reportsPasskey: false)),
-            (500, "Missing token", nil, .unknown(created: false)), // after the account write
+            (500, "Corrupt Session", nil, .unknown(created: false)), // a repeated delivery gets it
+            (500, "Missing token", nil, .unknown(created: false)), // before 0.53.1, after the account write
+            (500, "Service setup incomplete: credentials table not configured", nil, .unknown(created: false)),
+            (503, #"{"error":"timeout"}"#, nil, .unknown(created: false)),
+            (503, #"{"error":"registration_pending"}"#, nil, .unknown(created: false)),
             (500, "Database operation failed: timeout", nil, .unknown(created: false)),
             (500, #"{"error":"registered","message":"Account created; sign in"}"#, nil, .unknown(created: true)),
             (502, "<html>", nil, .unknown(created: false)),
@@ -212,13 +221,16 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertTrue(signInRequests.isEmpty)
     }
 
-    /// Refusals before the write that identity could in principle give after a committed one keep the passkey.
-    func testRefusalsIdentityMightGiveAfterAWriteKeepThePasskey() async {
+    /// Every answer that means nothing was stored, on every identity version, reports the passkey.
+    func testAnswersThatMeanNothingWasStoredReportThePasskey() async {
         for finish: ScriptedHTTP.Outcome in [
             .status(409, "Username is not available"),
-            .status(401, ArkavoClient.accountExistsText),
-            .status(500, "Corrupt Session"),
+            .answer(429, #"{"error":"rate_limited"}"#, headers: ["Retry-After": "30"]),
+            .status(422, "Failed to deserialize the JSON body"),
+            .status(500, "Session operation failed: redis"),
+            .status(500, "Deserializing Session failed: bad"),
         ] {
+            let before = reporter.unknown.count
             scriptFinish(finish)
             do {
                 _ = try await register()
@@ -228,10 +240,26 @@ final class RegistrationRecoveryTests: XCTestCase {
             } catch {
                 XCTFail("wrong error: \(error)")
             }
-            XCTAssertTrue(reporter.unknown.isEmpty, "\(finish)")
+            XCTAssertEqual(reporter.unknown.count, before + 1, "\(finish)")
             XCTAssertTrue(signInRequests.isEmpty, "\(finish)")
             XCTAssertTrue(store.unconfirmed.isEmpty, "\(finish)")
         }
+    }
+
+    /// 401 `Account exists…` could follow a retried write that stored the passkey before identity 0.53.1:
+    /// refused, but the passkey is kept.
+    func testAnAccountExistsRefusalKeepsThePasskey() async {
+        scriptFinish(.status(401, ArkavoClient.accountExistsText))
+        do {
+            _ = try await register()
+            XCTFail("expected a failure")
+        } catch ArkavoError.authenticationFailed {
+            // expected
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+        XCTAssertTrue(signInRequests.isEmpty)
     }
 
     func testAPasskeyWithoutAnAttestationIsReportedAndNothingIsSent() async {
@@ -271,7 +299,9 @@ final class RegistrationRecoveryTests: XCTestCase {
             .status(200, "{}"), // no token
             .status(401, "CWT error: bad key"),
             .status(500, "Missing token"),
+            .status(500, "Corrupt Session"),
             .status(500, "Database operation failed: timeout"),
+            .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "10"]),
             .status(502, "<html>bad gateway</html>"),
             .status(500, #"{"error":"registered","message":"Account created; sign in"}"#),
             .failure(URLError(.networkConnectionLost)),

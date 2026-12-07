@@ -37,32 +37,40 @@ extension ArkavoClient {
     /// identity's 401 for a name an account already holds (authnz-rs `AccountExistsAuthRequired`).
     nonisolated static let accountExistsText = "Account exists; authenticate (X-Auth-Token) to add a passkey"
 
-    /// Classifies identity's answer to `POST /register` (authnz-rs `finish_register`). Only answers
-    /// identity gives before writing anything are refusals; anything else, including an answer from
-    /// a version that doesn't exist yet, is `unknown`, and a sign-in decides.
+    /// Classifies identity's answer to `POST /register` by what it says about the account
+    /// (authnz-rs `docs/app-attest-preflight-contract.md`, "What a `POST /register` answer says").
+    /// An answer that means nothing was stored, on every identity version, is a refusal and reports
+    /// the passkey; anything else, including an answer from a version that doesn't exist yet, is
+    /// `unknown`, and a sign-in decides.
     ///
-    /// Of the refusals, only 400 (the WebAuthn check) and 403 (the ticket) report the passkey for
-    /// now. 409, the exact 401 and 500 `Corrupt Session` come before the write too, but whether a
-    /// retried write or a repeated request can end in them after a committed one is still with
-    /// identity; until it says not, they leave the passkey as before.
+    /// Two answers mean "not stored" only from identity 0.53.1, so they are judged as before it: a
+    /// 401 `CWT error` could follow a stored passkey (`unknown`), and a 401 `Account exists…` could
+    /// follow a retried write that stored it, so it is a refusal that keeps the passkey.
     nonisolated static func registrationFinish(status: Int, body: Data, token: String?) -> RegistrationFinish {
         let text = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         switch status {
         case 200 ... 299:
             if let token, !token.isEmpty { return .created(token: token) }
             return .unknown(created: false)
-        case 400:
+        // The WebAuthn check, or the body refused before identity reads it.
+        case 400, 415, 422:
             return .refused(reportsPasskey: true)
         case 403:
             return .ticketRefused
+        // A lost race for the handle: the transaction's idempotency token makes a retried write
+        // succeed, so this never follows a stored account.
         case 409:
-            return .refused(reportsPasskey: false)
+            return .refused(reportsPasskey: true)
+        case 429 where errorCode(from: body) == "rate_limited":
+            return .refused(reportsPasskey: true)
+        case 500 where text.hasPrefix("Deserializing Session failed:") || text.hasPrefix("Session operation failed:"):
+            return .refused(reportsPasskey: true)
         case 401 where text == accountExistsText:
-            return .refused(reportsPasskey: false)
-        case 500 where text == "Corrupt Session":
             return .refused(reportsPasskey: false)
         case 500 where errorCode(from: body) == "registered":
             return .unknown(created: true)
+        // Includes 500 `Corrupt Session`: a repeated delivery of a request that stored the account
+        // gets it too.
         default:
             return .unknown(created: false)
         }
