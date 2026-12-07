@@ -394,7 +394,7 @@ final class StreamingAuditFixesTests: XCTestCase {
             }
         }
         """
-        let (rotatedData, rotatedUUID) = NTDFStreamingManager.buildPolicyData(
+        let (rotatedData, rotatedUUID) = try NTDFStreamingManager.buildPolicyData(
             from: Data(originalPolicy.utf8),
             freshUUID: "11111111-1111-1111-1111-111111111111"
         )
@@ -405,6 +405,37 @@ final class StreamingAuditFixesTests: XCTestCase {
         let body = try XCTUnwrap(json["body"] as? [String: Any])
         XCTAssertEqual(body["dataAttributes"] as? [String], ["https://arkavo.net/attr/tier/value/vip"])
         XCTAssertEqual(body["dissem"] as? [String], ["user-123"])
+    }
+
+    /// A template that can't carry the fresh Policy ID is refused, never sent as written with another ID reported.
+    func testNTDFPolicyTemplateThatCantBeStampedIsRefused() {
+        for template in ["not json", "[1,2]", #"{"name":"x"}"#, "\"uuid\""] {
+            XCTAssertThrowsError(try NTDFStreamingManager.buildPolicyData(from: Data(template.utf8)), template) { error in
+                guard case NTDFStreamingError.collectionCreationFailed = error else {
+                    return XCTFail("\(template): \(error)")
+                }
+            }
+        }
+        // A uuid-only template is stamped; no template gives the default policy; both with a fresh lowercase Policy ID.
+        for template in [Data(#"{"uuid":"Legacy-Stream-7"}"#.utf8), nil] {
+            let (data, uuid) = try! NTDFStreamingManager.buildPolicyData(from: template)
+            let json = try! XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["uuid"] as? String, uuid)
+            XCTAssertEqual(uuid, UUID(uuidString: uuid)?.uuidString.lowercased())
+        }
+    }
+
+    /// `initialize(policy:)` refuses such a template before any request to the KAS.
+    func testNTDFInitializeRefusesAnUnstampablePolicyBeforeTheKAS() async {
+        let manager = NTDFStreamingManager(kasURL: URL(string: "https://kas.invalid.example")!)
+        do {
+            try await manager.initialize(policy: Data("not json".utf8))
+            XCTFail("initialize accepted a policy it can't stamp")
+        } catch let NTDFStreamingError.collectionCreationFailed(message) {
+            XCTAssertEqual(message, "The policy is not a JSON policy object")
+        } catch {
+            XCTFail("\(error)")
+        }
     }
 
     /// Deprecated itself so that building decryptors without a collection header does not warn.
