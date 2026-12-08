@@ -14,6 +14,8 @@ final class StoredSessionTokenTests: XCTestCase {
     /// A renewal of alice's session: the same account, another token.
     static let aliceRenewed = TestCWT.token(sub: DeletionHarness.account.uuidString.lowercased(), cti: [3])
     static let signInOptions: ScriptedHTTP.Outcome = .status(200, #"{"publicKey":{"challenge":"c2lnbi1pbg","rpId":"identity.example.test"}}"#)
+    /// The server's refusal of the token presented at the socket's opening handshake.
+    static let refused = WebSocketHandshakeAnswer(status: 401, underlying: URLError(.badServerResponse))
     static let sessionRefused: ScriptedHTTP.Outcome = .status(401, #"{"error":"passkey_assertion_required"}"#)
     static func signedIn(_ token: String, handle: String) -> ScriptedHTTP.Outcome {
         .status(200, #"{"token":"\#(token)","handle":"\#(handle)"}"#)
@@ -84,11 +86,11 @@ final class StoredSessionTokenTests: XCTestCase {
 
     // MARK: - connect
 
-    func testAFailedHandshakeRemovesTheTokenOnlyWhileItIsStillTheOnePresented() async {
+    func testARefusedHandshakeRemovesTheTokenOnlyWhileItIsStillTheOnePresented() async {
         // Another Arkavo app signs in as bob while the handshake runs.
         store.token = Self.aliceToken
         store.handle = "alice"
-        socketOutcomes = [URLError(.badServerResponse)]
+        socketOutcomes = [Self.refused]
         whileOpening = { [unowned self] in
             store.token = Self.bobToken
             store.handle = "bob"
@@ -103,7 +105,7 @@ final class StoredSessionTokenTests: XCTestCase {
         // Still the one presented: removed.
         store.token = Self.aliceToken
         store.handle = "alice"
-        socketOutcomes = [URLError(.badServerResponse)]
+        socketOutcomes = [Self.refused]
         whileOpening = nil
 
         await expectCancelledSheet { try await client.connect() }
@@ -114,7 +116,7 @@ final class StoredSessionTokenTests: XCTestCase {
         // Renewed while the handshake ran: the refused token was the old one, so the renewal stays.
         store.token = Self.aliceToken
         store.handle = "alice"
-        socketOutcomes = [URLError(.badServerResponse)]
+        socketOutcomes = [Self.refused]
         whileOpening = { [unowned self] in store.token = Self.aliceRenewed }
 
         await expectCancelledSheet { try await client.connect() }
