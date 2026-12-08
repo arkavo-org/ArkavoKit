@@ -344,16 +344,21 @@ extension ArkavoClient {
 
     /// The registration `confirmRegistration()` checks and `pendingRegistration()` describes: the one
     /// this app started latest (by `startedAt`, since a sign-in's 503 can move a record to the end of the
-    /// list); failing that, as in 0.32.0, this client's latest, then the keychain's.
+    /// list); failing that, as in 0.32.0, this client's latest, then the keychain's. A registration this
+    /// client is still waiting on is never offered.
     private func selectedUnconfirmed() -> UnconfirmedLookup {
-        let stored = storedUnconfirmed()
-        let candidates = (stored ?? []) + unconfirmedInMemory
+        let notInFlight = { (records: [UnconfirmedRegistration]) in
+            records.filter { !self.registrationsInFlight.contains($0.credentialID) }
+        }
+        let stored = storedUnconfirmed().map(notInFlight)
+        let inMemory = notInFlight(unconfirmedInMemory)
+        let candidates = (stored ?? []) + inMemory
         var latestOwn: UnconfirmedRegistration?
         for record in candidates where isThisApp(record) == true {
             if let best = latestOwn, (record.startedAt ?? .distantPast) < (best.startedAt ?? .distantPast) { continue }
             latestOwn = record
         }
-        guard let pick = latestOwn ?? unconfirmedInMemory.last ?? stored?.last else {
+        guard let pick = latestOwn ?? inMemory.last ?? stored?.last else {
             return stored == nil ? .unreadable : .none
         }
         return lookupUnconfirmed(pick.credentialID)
@@ -388,6 +393,40 @@ extension ArkavoClient {
 
     // MARK: - Recovery
 
+    /// The record of a registration whose `POST /register` is sent at `sentAt`, written before it is sent.
+    /// Until identity's answer settles it, its window runs `maxRecordHold` from the send.
+    func rememberRegistrationSent(_ credentialID: Data, handle: String, sentAt: Date) {
+        rememberUnconfirmed(UnconfirmedRegistration(
+            credentialID: credentialID,
+            notBefore: sentAt.addingTimeInterval(Self.maxRecordHold),
+            created: false,
+            handle: handle,
+            startedAt: sentAt,
+            app: appIdentifier
+        ))
+    }
+
+    /// The record of a registration whose answer, at `endedAt`, left its account unsettled: its window
+    /// runs `registrationCommitWindow` from the answer.
+    func rememberRegistrationAnswered(_ credentialID: Data, handle: String, sentAt: Date, endedAt: Date,
+                                      created: Bool = false) {
+        rememberUnconfirmed(UnconfirmedRegistration(
+            credentialID: credentialID,
+            notBefore: endedAt.addingTimeInterval(Self.registrationCommitWindow),
+            created: created,
+            handle: handle,
+            startedAt: sentAt,
+            app: appIdentifier
+        ))
+    }
+
+    /// Sends a registration's `POST /register`; while it waits, the passkey is in `registrationsInFlight`.
+    func sendRegistration(_ request: URLRequest, credentialID: Data) async throws -> (Data, URLResponse) {
+        registrationsInFlight.insert(credentialID)
+        defer { registrationsInFlight.remove(credentialID) }
+        return try await httpData(request)
+    }
+
     /// Finds out, with a sign-in limited to the new passkey, whether a registration whose answer said
     /// nothing created its account. `startedAt` is when `POST /register` was sent, and `endedAt` when it
     /// answered or failed.
@@ -397,14 +436,7 @@ extension ArkavoClient {
     ///   own error, once identity's 404 is final (the passkey reported first).
     func recoverRegistration(credentialID: Data, handle: String, startedAt: Date, endedAt: Date, created: Bool,
                              failure: Error) async throws -> (Registration, signInToken: String) {
-        rememberUnconfirmed(UnconfirmedRegistration(
-            credentialID: credentialID,
-            notBefore: endedAt.addingTimeInterval(Self.registrationCommitWindow),
-            created: created,
-            handle: handle,
-            startedAt: startedAt,
-            app: appIdentifier
-        ))
+        rememberRegistrationAnswered(credentialID, handle: handle, sentAt: startedAt, endedAt: endedAt, created: created)
         guard !Task.isCancelled else { throw unconfirmed(credentialID) }
         do {
             return try await signInUnconfirmed(credentialID)
