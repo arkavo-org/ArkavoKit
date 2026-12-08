@@ -57,6 +57,25 @@ public enum CatalogField {
         return result.isEmpty ? nil : result
     }
 
+    /// A permanent handle as the identity service issues it: `<username>.arkavo.social`, where the username is 1–63
+    /// lowercase ASCII letters, digits and hyphens with no hyphen at either end (authnz-rs `is_valid_username`). Checked
+    /// as bytes, so uppercase, other suffixes, extra labels and a trailing dot are not handles.
+    public static func isValidHandle(_ value: String) -> Bool {
+        username(ofHandle: value) != nil
+    }
+
+    /// The username of a handle, its first label (`alice` for `alice.arkavo.social`), or nil when `handle` is not one.
+    public static func username(ofHandle handle: String) -> String? {
+        let bytes = Array(handle.utf8)
+        let suffix = Array(".arkavo.social".utf8)
+        guard bytes.count > suffix.count, bytes.suffix(suffix.count).elementsEqual(suffix) else { return nil }
+        let username = bytes.dropLast(suffix.count)
+        guard username.count <= 63, username.first != UInt8(ascii: "-"), username.last != UInt8(ascii: "-"),
+              username.allSatisfy({ isDigit($0) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0)
+                  || $0 == UInt8(ascii: "-") }) else { return nil }
+        return String(decoding: username, as: UTF8.self)
+    }
+
     /// A policy attribute as a catalog lists it, for display; it grants nothing. At most 512 bytes, all visible ASCII
     /// (0x21–0x7E), the literal `https://`, then a host.
     ///

@@ -31,6 +31,9 @@ public struct PasskeyCredential: Sendable {
     public let credentialID: Data
     public let publicKey: P256.Signing.PublicKey
     public let issuedAt: Int64
+    /// The account's permanent handle (`alice.arkavo.social`), when the IdP attested one in the protected header's CWT
+    /// Claims. Nil when the attestation carries none, as older ones don't, or carries one this reader can't use.
+    public let handle: String?
 }
 
 /// The reader's rules for authnz-rs `credential_attestation.rs`. `envelope` refuses anything
@@ -46,10 +49,14 @@ public enum PasskeyCredentialAttestation {
     public static let maxClockSkew: Int64 = 60
 
     private static let claimNames = ["typ", "iss", "sub", "credentialId", "publicKey", "rpId", "iat"]
+    /// The protected header's CWT Claims (RFC 9597), and the claim in it that carries the handle.
+    static let cwtClaimsLabel: UInt64 = 15
+    static let handleClaim = "arkavo_handle"
 
     /// COSE_Sign1 tagged 18 or untagged, with nothing after it: `[protected bstr, unprotected map, payload bstr,
     /// signature bstr of 64]`. The protected header is one map with no repeated label: alg ES256 (−7), the content type,
-    /// a non-empty byte-string kid and no crit. Other int and text labels, and the unprotected map's contents, are ignored.
+    /// a non-empty byte-string kid and no crit. Other int and text labels, and the unprotected map's contents, refuse
+    /// nothing; `verify` reads the handle from label 15.
     public static func envelope(_ bytes: Data) throws -> CredentialAttestationEnvelope {
         var reader = CBORReader(bytes: Array(bytes))
         guard var item = try? reader.read(), reader.isAtEnd else { throw CatalogBundleError.attestationEnvelope }
@@ -66,7 +73,8 @@ public enum PasskeyCredentialAttestation {
     }
 
     /// The attested credential, when `key` signed the envelope, its payload is a passkey credential, and its `iat` is at
-    /// most `maxClockSkew` seconds after `now` (whole seconds since 1970).
+    /// most `maxClockSkew` seconds after `now` (whole seconds since 1970). Its `handle` is read from the protected header
+    /// only once the signature verifies, and a handle it can't use is dropped rather than refused.
     ///
     /// Attestation bytes are not unique: high-S signatures (authnz-rs's golden vector is one) and non-minimal heads at any
     /// level are accepted, so never dedupe or cache by attestation bytes.
@@ -74,7 +82,8 @@ public enum PasskeyCredentialAttestation {
                               now: Int64) throws -> PasskeyCredential {
         let signed = sigStructure(protected: envelope.protected, payload: envelope.payload)
         guard key.isValidSignature(envelope.signature, for: signed) else { throw CatalogBundleError.attestationSignature }
-        guard let credential = credential(payload: Array(envelope.payload)) else {
+        let handle = handle(protectedHeader: Array(envelope.protected))
+        guard let credential = credential(payload: Array(envelope.payload), handle: handle) else {
             throw CatalogBundleError.attestationClaims
         }
         // iat is 0…Int64.max, so iat − 60 cannot overflow where now + 60 could.
@@ -148,10 +157,25 @@ public enum PasskeyCredentialAttestation {
         return kid
     }
 
+    /// The handle in a protected header that passed `keyID`'s rules: label 15 is a map in which the text key
+    /// `arkavo_handle` appears once, and its value is text of `CatalogField.isValidHandle`'s shape. Anything else gives
+    /// nil and refuses nothing. The map's other keys are ignored.
+    private static func handle(protectedHeader bytes: [UInt8]) -> String? {
+        var reader = CBORReader(bytes: bytes)
+        guard let item = try? reader.read(), case .map(let pairs) = item,
+              case .map(let claims)? = pairs.first(where: { label($0.0) == .uint(cwtClaimsLabel) })?.1 else { return nil }
+        let values = claims.compactMap { key, value -> CBOR? in
+            guard case .text(let name) = key, isText(name, handleClaim) else { return nil }
+            return value
+        }
+        guard values.count == 1, case .text(let handle) = values[0], CatalogField.isValidHandle(handle) else { return nil }
+        return handle
+    }
+
     // MARK: The payload
 
     /// The payload as a credential: a map of exactly the seven text claims, each once, with nothing after it.
-    private static func credential(payload: [UInt8]) -> PasskeyCredential? {
+    private static func credential(payload: [UInt8], handle: String?) -> PasskeyCredential? {
         var reader = CBORReader(bytes: payload)
         guard let item = try? reader.read(), reader.isAtEnd, case .map(let pairs) = item,
               pairs.count == claimNames.count else { return nil }
@@ -168,7 +192,7 @@ public enum PasskeyCredentialAttestation {
               case .text(let relyingPartyID)? = claims["rpId"], isText(relyingPartyID, self.relyingPartyID),
               case .uint(let issuedAt)? = claims["iat"], issuedAt <= UInt64(Int64.max) else { return nil }
         return PasskeyCredential(subject: subject, credentialID: Data(credentialID), publicKey: publicKey,
-                                 issuedAt: Int64(issuedAt))
+                                 issuedAt: Int64(issuedAt), handle: handle)
     }
 
     /// An EC2 P-256 COSE_Key: kty (1) = EC2 (2), crv (−1) = P-256 (1), x (−2) and y (−3) of 32 bytes, each once, on the
