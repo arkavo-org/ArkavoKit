@@ -225,6 +225,36 @@ extension ArkavoClient {
     /// bounded: until a passkey's own time comes, a "no such account" for it still reports nothing.
     public nonisolated static let maxReportedRetryWait: TimeInterval = 5 * 60
 
+    /// The longest `Retry-After` a sign-in's 503 `registration_pending` holds a passkey for. identity
+    /// asks for far less; a longer one is held to this.
+    nonisolated static let maxStoredRetryAfter: TimeInterval = maxReportedRetryWait
+
+    /// How far ahead of now a record's `notBefore` can be when written: the commit window after a
+    /// registration's answer, or the longest held `Retry-After`. A record that says later was written
+    /// while the device's clock was ahead; it is brought back to this when read.
+    nonisolated static var maxRecordHold: TimeInterval { max(registrationCommitWindow, maxStoredRetryAfter) }
+
+    /// A `Retry-After` in delta-seconds (ASCII digits only), held to `maxStoredRetryAfter`. nil when
+    /// it is missing or isn't delta-seconds: an HTTP-date, a fraction, a sign, `inf` or `nan`.
+    nonisolated static func retryAfterSeconds(_ value: String?) -> TimeInterval? {
+        guard let text = value?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
+              text.utf8.allSatisfy({ (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains($0) })
+        else { return nil }
+        // Too many digits for an Int is still a (very long) wait.
+        guard let seconds = Int(text) else { return maxStoredRetryAfter }
+        return min(TimeInterval(seconds), maxStoredRetryAfter)
+    }
+
+    /// `records`, with any `notBefore` more than `maxRecordHold` after `now` brought back to it.
+    nonisolated static func heldToClock(_ records: [UnconfirmedRegistration], now: Date) -> [UnconfirmedRegistration] {
+        let latest = now.addingTimeInterval(maxRecordHold)
+        return records.map { record in
+            var record = record
+            if !(record.notBefore <= latest) { record.notBefore = latest }
+            return record
+        }
+    }
+
     /// The `ArkavoError.authenticationFailed` text when identity created the account but its registration
     /// token names no account, which identity's contract rules out. The account exists: ask for a
     /// passkey sign-in, never "registration failed".
@@ -254,8 +284,21 @@ extension ArkavoClient {
         case unreadable
     }
 
+    /// The device's records, nil when they can't be read. A record written while the device's clock was
+    /// ahead says it may not be reported until long after any registration could still create its account;
+    /// it is brought back to `maxRecordHold` from now and saved, so it ends then. This client's own copies
+    /// are brought back the same way.
+    func storedUnconfirmed() -> [UnconfirmedRegistration]? {
+        let now = passkeySessions.now()
+        unconfirmedInMemory = Self.heldToClock(unconfirmedInMemory, now: now)
+        guard let stored = credentialStore.unconfirmedRegistrations() else { return nil }
+        let held = Self.heldToClock(stored, now: now)
+        if held != stored { credentialStore.saveUnconfirmedRegistrations(held) }
+        return held
+    }
+
     func lookupUnconfirmed(_ credentialID: Data) -> UnconfirmedLookup {
-        let stored = credentialStore.unconfirmedRegistrations()
+        let stored = storedUnconfirmed()
         let matching = (unconfirmedInMemory + (stored ?? [])).filter { $0.credentialID == credentialID }
         guard var record = matching.first else { return stored == nil ? .unreadable : .none }
         for other in matching.dropFirst() {
@@ -282,13 +325,13 @@ extension ArkavoClient {
         unconfirmedInMemory = replacing(unconfirmedInMemory)
         // Records that can't be read are left as they are: writing over them would end other
         // passkeys' windows early. This client still holds `record`.
-        guard let stored = credentialStore.unconfirmedRegistrations() else { return }
+        guard let stored = storedUnconfirmed() else { return }
         credentialStore.saveUnconfirmedRegistrations(replacing(stored))
     }
 
     func forgetUnconfirmed(_ credentialID: Data) {
         unconfirmedInMemory.removeAll { $0.credentialID == credentialID }
-        guard let records = credentialStore.unconfirmedRegistrations() else { return }
+        guard let records = storedUnconfirmed() else { return }
         let kept = records.filter { $0.credentialID != credentialID }
         if kept.count != records.count { credentialStore.saveUnconfirmedRegistrations(kept) }
     }
@@ -303,7 +346,7 @@ extension ArkavoClient {
     /// this app started latest (by `startedAt`, since a sign-in's 503 can move a record to the end of the
     /// list); failing that, as in 0.32.0, this client's latest, then the keychain's.
     private func selectedUnconfirmed() -> UnconfirmedLookup {
-        let stored = credentialStore.unconfirmedRegistrations()
+        let stored = storedUnconfirmed()
         let candidates = (stored ?? []) + unconfirmedInMemory
         var latestOwn: UnconfirmedRegistration?
         for record in candidates where isThisApp(record) == true {
@@ -470,7 +513,7 @@ extension ArkavoClient {
 
     /// The registration `pending` describes, while it is still unconfirmed.
     private func unconfirmedCredentialID(_ pending: PendingRegistration) -> Data? {
-        let records = (credentialStore.unconfirmedRegistrations() ?? []) + unconfirmedInMemory
+        let records = (storedUnconfirmed() ?? []) + unconfirmedInMemory
         return records.first(where: { $0.credentialID.base64URLEncodedString() == pending.id })?.credentialID
     }
 
@@ -554,7 +597,7 @@ extension ArkavoClient {
     func refusePendingRegistration(_ credentialID: Data, retryAfter: String?, answer: RegistrationSignInAnswer? = nil) throws -> Never {
         answer?.inconclusiveReason = .pending
         let now = passkeySessions.now()
-        let wait = retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }.map { max($0, 0) } ?? 30
+        let wait = Self.retryAfterSeconds(retryAfter) ?? 30
         var record = unconfirmedRegistration(credentialID)
             ?? UnconfirmedRegistration(credentialID: credentialID, notBefore: now, created: false)
         record.notBefore = max(record.notBefore, now.addingTimeInterval(wait))
