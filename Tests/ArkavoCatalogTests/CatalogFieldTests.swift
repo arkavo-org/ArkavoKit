@@ -27,6 +27,31 @@ struct CatalogFieldTests {
         #expect(!CatalogField.isLowercaseHexDigest(String(repeating: "g", count: 64)))
     }
 
+    // MARK: Handles
+
+    @Test(arguments: [
+        ("a.arkavo.social", "a"), ("arkavo.arkavo.social", "arkavo"), ("test-creator-00.arkavo.social", "test-creator-00"),
+        ("0.arkavo.social", "0"), ("a--b.arkavo.social", "a--b"), ("apple-0001.arkavo.social", "apple-0001"),
+        (String(repeating: "a", count: 63) + ".arkavo.social", String(repeating: "a", count: 63)),
+    ])
+    func aHandleGivesItsUsername(_ handle: String, _ username: String) {
+        #expect(CatalogField.isValidHandle(handle))
+        #expect(CatalogField.username(ofHandle: handle).map { Array($0.utf8) } == Array(username.utf8))
+    }
+
+    @Test(arguments: [
+        "", "arkavo.social", ".arkavo.social", "alice", "alice.", "Alice.arkavo.social", "alice.Arkavo.social",
+        "alice.ARKAVO.SOCIAL", "alice.arkavo.social.", "alice.arkavo.com", "alice.bob.arkavo.social", "-alice.arkavo.social",
+        "alice-.arkavo.social", "-.arkavo.social", "alice_x.arkavo.social", " alice.arkavo.social", "alice .arkavo.social",
+        "alicé.arkavo.social", "ａlice.arkavo.social", "alice.arkavo.social\u{0}", "alice\u{0}.arkavo.social",
+        "alice.arkavo.sociaI", "aliceXarkavo.social", "alice.arkavoXsocial",
+        String(repeating: "a", count: 64) + ".arkavo.social",
+    ])
+    func notAHandle(_ value: String) {
+        #expect(!CatalogField.isValidHandle(value))
+        #expect(CatalogField.username(ofHandle: value) == nil)
+    }
+
     // MARK: Integers
 
     @Test func integersAreDigitsWithoutALeadingZero() {

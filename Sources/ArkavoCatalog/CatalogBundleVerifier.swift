@@ -2,9 +2,18 @@ import Foundation
 
 /// A catalog v2 pointer whose bundle verified: identity.arkavo.net attested the passkey
 /// `credentialID` for `pointer.owner`, and that passkey signed `pointer.bytes`. Its `seq` is not checked here.
+///
+/// `==` compares `handle` too, so the same pointer verified with and without an attested handle is not equal; compare
+/// `pointer` to ask whether two are the same pointer.
 public struct VerifiedCatalogPointer: Sendable, Equatable {
     public let pointer: CatalogPointer
     public let credentialID: Data
+    /// The creator's permanent handle (`alice.arkavo.social`), when the identity service attested one with the passkey.
+    /// Nil for an attestation that carries none, as older ones don't, or one this reader can't use.
+    public let handle: String?
+
+    /// The handle's username, its first label (`alice`), for display.
+    public var username: String? { handle.flatMap(CatalogField.username(ofHandle:)) }
 }
 
 /// The trust decision for a creator's catalog v2 bundle. It reads no clock (it is given `now`),
@@ -41,7 +50,7 @@ public enum CatalogBundleVerifier {
         try WebAuthnAssertion.verify(pointer: pointer.bytes, authenticatorData: bundle.authenticatorData,
                                      clientDataJSON: bundle.clientDataJSON, signature: bundle.signature,
                                      key: credential.publicKey)
-        return VerifiedCatalogPointer(pointer: pointer, credentialID: bundle.credentialID)
+        return VerifiedCatalogPointer(pointer: pointer, credentialID: bundle.credentialID, handle: credential.handle)
     }
 
     /// The reader's rollback rule: a verified pointer whose `seq` is lower than the highest this reader has seen for the

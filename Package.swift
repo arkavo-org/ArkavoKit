@@ -136,6 +136,7 @@ let package = Package(
                 "ArkavoStreaming",
                 "ArkavoMedia",
                 "ArkavoSocial",
+                "ArkavoCatalog",
                 .product(name: "ArkavoMediaKit", package: "ArkavoMediaKit"),
             ],
             swiftSettings: sharedSwiftSettings

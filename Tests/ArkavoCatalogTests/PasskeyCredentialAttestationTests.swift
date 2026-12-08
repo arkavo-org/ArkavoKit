@@ -421,6 +421,121 @@ struct PasskeyCredentialAttestationTests {
         #expect(credential.publicKey.x963Representation == x963)
     }
 
+    // MARK: The attested handle (protected header label 15)
+
+    private static let handle = "test-creator-00.arkavo.social"
+
+    /// The golden header and claims, with `claims` as label 15 after kid, where coset's HeaderBuilder puts a custom label.
+    private static func withCWTClaims(_ claims: TestCBOR) -> Data {
+        signed(protected: Fixture.goldenProtected + [(.uint(15), claims)])
+    }
+
+    private static func withHandle(_ value: TestCBOR) -> Data {
+        withCWTClaims(.map([(.text("arkavo_handle"), value)]))
+    }
+
+    @Test
+    func theHandleConstantsAreTheContractValues() {
+        #expect(Attestation.cwtClaimsLabel == 15)
+        #expect(Attestation.handleClaim == "arkavo_handle")
+    }
+
+    @Test
+    func theAttestedHandleIsReturned() throws {
+        let credential = try Self.verify(Self.withHandle(.text(Self.handle)))
+        #expect(credential.handle.map { Array($0.utf8) } == Array(Self.handle.utf8))
+        #expect(Array(credential.subject.utf8) == Array(Fixture.subject.utf8))
+        #expect(credential.credentialID == Fixture.credentialID)
+    }
+
+    @Test
+    func anAttestationWithoutLabel15HasNoHandle() throws {
+        #expect(try Self.verify(Self.golden).handle == nil)
+        #expect(try Self.verify(Fixture.mintAttestation()).handle == nil)
+    }
+
+    /// Deterministic encoding orders a map's keys by their encoded bytes, and identity may write label 15 anywhere in the
+    /// header: before kid, first, or among other unknown labels.
+    @Test
+    func theHandleIsReadWhereverLabel15Sits() throws {
+        let claims = TestCBOR.map([(.text("arkavo_handle"), .text(Self.handle))])
+        let alg = Fixture.goldenProtected[0], contentType = Fixture.goldenProtected[1], kid = Fixture.goldenProtected[2]
+        let headers: [[(TestCBOR, TestCBOR)]] = [
+            [alg, contentType, (.uint(15), claims), kid],
+            [(.uint(15), claims), alg, contentType, kid],
+            [alg, (.uint(99), .text("x")), contentType, kid, (.text("note"), .uint(1)), (.uint(15), claims)],
+        ]
+        for header in headers {
+            #expect(try Self.verify(Self.signed(protected: header)).handle == Self.handle)
+        }
+    }
+
+    /// The claims map's other keys are ignored, so a later claim beside the handle changes nothing.
+    @Test
+    func otherClaimsBesideTheHandleAreIgnored() throws {
+        let claims = TestCBOR.map([
+            (.uint(2), .text("sub")), (.text("display_name"), .text("Test Creator")),
+            (.text("arkavo_handle"), .text(Self.handle)), (.text("note"), .map([])),
+        ])
+        #expect(try Self.verify(Self.withCWTClaims(claims)).handle == Self.handle)
+    }
+
+    /// The attestation still verifies; only its handle is dropped.
+    @Test(arguments: [
+        Case("label 15 is text", withCWTClaims(.text(handle))),
+        Case("label 15 is an empty map", withCWTClaims(.map([]))),
+        Case("label 15 has no arkavo_handle", withCWTClaims(.map([(.text("name"), .text(handle))]))),
+        Case("arkavo_handle in another case", withCWTClaims(.map([(.text("Arkavo_handle"), .text(handle))]))),
+        Case("arkavo_handle is bytes", withHandle(.bytes(Array(handle.utf8)))),
+        Case("arkavo_handle is a number", withHandle(.uint(15))),
+        Case("arkavo_handle twice, the same", withCWTClaims(.map([
+            (.text("arkavo_handle"), .text(handle)), (.text("arkavo_handle"), .text(handle))]))),
+        Case("arkavo_handle twice, different", withCWTClaims(.map([
+            (.text("arkavo_handle"), .text(handle)), (.text("arkavo_handle"), .text("other.arkavo.social"))]))),
+        Case("an uppercase handle", withHandle(.text("Test-Creator-00.arkavo.social"))),
+        Case("a handle under another suffix", withHandle(.text("test-creator-00.arkavo.com"))),
+        Case("a username alone", withHandle(.text("test-creator-00"))),
+        Case("a handle with a trailing dot", withHandle(.text("test-creator-00.arkavo.social."))),
+        Case("label 15 in the unprotected header", Fixture.signAttestation(
+            protected: TestCBOR.map(Fixture.goldenProtected).data, payload: TestCBOR.map(Fixture.goldenClaims).data,
+            unprotected: .map([(.uint(15), .map([(.text("arkavo_handle"), .text(handle))]))]))),
+        Case("the claims under text label \"15\"", signed(protected: Fixture.goldenProtected + [
+            (.text("15"), .map([(.text("arkavo_handle"), .text(handle))]))])),
+        Case("the claims under label −15", signed(protected: Fixture.goldenProtected + [
+            (.nint(14), .map([(.text("arkavo_handle"), .text(handle))]))])),
+        Case("label 15 nested 15 levels below the header", withCWTClaims(nested(15))),
+    ])
+    func aHandleItCannotUseIsDropped(_ drop: Case) throws {
+        let credential = try Self.verify(drop.bytes)
+        #expect(credential.handle == nil)
+        #expect(credential.credentialID == Fixture.credentialID)
+    }
+
+    /// What the CBOR reader refuses anywhere in the protected header fails the whole attestation, in this reader and in
+    /// every released one, so the IdP must never write it inside label 15.
+    @Test(arguments: [
+        Case("label 15 twice", signed(protected: Fixture.goldenProtected + [
+            (.uint(15), .map([(.text("arkavo_handle"), .text(handle))])), (.uint(15), .map([]))])),
+        Case("a handle that is not UTF-8", withHandle(.raw([0x62, 0xC3, 0x28]))),
+        Case("a handle that starts with U+FEFF", withHandle(.text("\u{FEFF}" + handle))),
+        Case("an indefinite-length claims map", withCWTClaims(.raw([0xBF, 0xFF]))),
+        Case("an indefinite-length handle", withHandle(.raw([0x7F, 0x61, 0x61, 0xFF]))),
+        Case("a 1-byte simple value below 32", withHandle(.raw([0xF8, 0x10]))),
+        Case("label 15 nested 16 levels below the header", withCWTClaims(nested(16))),
+    ])
+    func whatTheReaderRefusesInsideLabel15RefusesTheAttestation(_ refusal: Case) {
+        #expect(throws: CatalogBundleError.attestationEnvelope) { try Attestation.envelope(refusal.bytes) }
+    }
+
+    /// The handle is under the IdP's signature: changing one byte of it fails the attestation.
+    @Test
+    func theHandleIsSigned() throws {
+        var bytes = Self.withHandle(.text(Self.handle))
+        let at = try #require(bytes.range(of: Data("test-creator-00".utf8)))
+        bytes[at.lowerBound] = UInt8(ascii: "u")
+        #expect(throws: CatalogBundleError.attestationSignature) { try Self.verify(bytes) }
+    }
+
     @Test
     func cborReaderRejectsIllFormedOneByteSimpleValues() {
         for value: UInt8 in 0...31 {

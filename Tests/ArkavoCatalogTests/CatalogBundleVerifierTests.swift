@@ -92,6 +92,23 @@ struct CatalogBundleVerifierTests {
         #expect(await keys.requests == [Fixture.goldenKID])
     }
 
+    /// The golden chain has no handle; an attestation that carries one gives the verified pointer its handle and username.
+    @Test
+    func theAttestedHandleReachesTheVerifiedPointer() async throws {
+        let golden = try await Self.verify(Fixture.bundle(clientData: Fixture.clientData))
+        #expect(golden.handle == nil)
+        #expect(golden.username == nil)
+
+        let claims = TestCBOR.map([(.text("arkavo_handle"), .text("test-creator-00.arkavo.social"))])
+        let attestation = Fixture.signAttestation(protected: TestCBOR.map(Fixture.goldenProtected + [(.uint(15), claims)]).data,
+                                                  payload: TestCBOR.map(Fixture.goldenClaims).data)
+        let verified = try await Self.verify(Fixture.bundle(credential: attestation))
+        #expect(verified.handle.map { Array($0.utf8) } == Array("test-creator-00.arkavo.social".utf8))
+        #expect(verified.username.map { Array($0.utf8) } == Array("test-creator-00".utf8))
+        #expect(verified.pointer == golden.pointer)
+        #expect(verified != golden)
+    }
+
     /// A `/2` pointer verifies like P7, and the verified pointer carries its `indexHash`. Readers decode both schemas: the
     /// node still serves a stored `/1` until the creator's next publish.
     @Test

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import ArkavoCatalog
 @testable import ArkavoSocial
 
 /// Registration's username checks and the errors identity's `GET /register/:username` refusals
@@ -22,6 +23,23 @@ final class RegistrationUsernameTests: XCTestCase {
         ]
         for name in refused {
             XCTAssertFalse(ArkavoClient.isValidUsername(name), "\"\(name)\"")
+        }
+    }
+
+    /// The catalog reader's handle rule takes the same usernames as registration, so every name identity accepts reads
+    /// back as a handle, and no other name does.
+    func testTheCatalogHandleRuleTakesTheSameUsernames() {
+        let names = [
+            "a", "0", "arkavo", "my-channel-2", "apple-001234", "a--b", String(repeating: "a", count: 63),
+            "", "Arkavo", "-arkavo", "arkavo-", "-", "my_name", "my name", "alice.bob", "café", " arkavo", "arkavo\n",
+            String(repeating: "a", count: 64),
+        ]
+        for name in names {
+            let handle = name + ".arkavo.social"
+            XCTAssertEqual(CatalogField.isValidHandle(handle), ArkavoClient.isValidUsername(name), "\"\(name)\"")
+            if ArkavoClient.isValidUsername(name) {
+                XCTAssertEqual(CatalogField.username(ofHandle: handle), name)
+            }
         }
     }
 
