@@ -10,11 +10,17 @@ public final class CameraManager: NSObject, Sendable {
     private let graph: CameraSessionGraph
     private let outputQueue = DispatchQueue(label: "com.arkavo.cameracapture")
 
-    private let onFrameLock = OSAllocatedUnfairLock<(@Sendable (CMSampleBuffer) -> Void)?>(initialState: nil)
+    /// The frame handler, held as a struct field. A function stored directly as a lock's state is wrapped again on
+    /// every `withLock`, so each frame would be delivered through a longer chain of calls than the one before.
+    private struct FrameHandler: Sendable {
+        var call: (@Sendable (CMSampleBuffer) -> Void)?
+    }
+
+    private let onFrameLock = OSAllocatedUnfairLock(initialState: FrameHandler())
 
     nonisolated public var onFrame: (@Sendable (CMSampleBuffer) -> Void)? {
-        get { onFrameLock.withLock { $0 } }
-        set { onFrameLock.withLock { $0 = newValue } }
+        get { onFrameLock.withLock { $0.call } }
+        set { onFrameLock.withLock { $0.call = newValue } }
     }
 
     /// Called on the main actor when `startCapture(with:)` cannot attach its input asynchronously
@@ -466,7 +472,7 @@ public final class CameraManager: NSObject, Sendable {
         guard decision.accept else { return }
 
         // Forward frame to handler using lock-protected snapshot
-        let handler = onFrameLock.withLock { $0 }
+        let handler = onFrameLock.withLock { $0.call }
         handler?(sampleBuffer)
 
         // Hop to MainActor only once for the first frame of each capture

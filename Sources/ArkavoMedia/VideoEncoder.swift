@@ -58,15 +58,22 @@ public final class VideoEncoder: @unchecked Sendable {
     /// `sessionLock` so a synchronous VideoToolbox output callback invoked during
     /// `VTCompressionSessionEncodeFrame` can safely read or mutate `onFrame`
     /// without deadlocking.
+    ///
+    /// The handler is a struct field: a function stored directly as a mutex's state is wrapped again on every
+    /// `withLock`, so each frame would be delivered through a longer chain of calls than the one before.
     private final class HandlerBox: Sendable {
-        private let handler = Mutex<(@Sendable (EncodedVideoFrame) -> Void)?>(nil)
+        private struct Handler: Sendable {
+            var call: (@Sendable (EncodedVideoFrame) -> Void)?
+        }
+
+        private let handler = Mutex(Handler())
 
         var onFrame: (@Sendable (EncodedVideoFrame) -> Void)? {
-            get { handler.withLock { $0 } }
+            get { handler.withLock { $0.call } }
             set {
                 let previous = handler.withLock { current -> (@Sendable (EncodedVideoFrame) -> Void)? in
-                    let old = current
-                    current = newValue
+                    let old = current.call
+                    current.call = newValue
                     return old
                 }
                 _ = previous
