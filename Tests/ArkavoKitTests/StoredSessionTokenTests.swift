@@ -173,6 +173,44 @@ final class StoredSessionTokenTests: XCTestCase {
         XCTAssertEqual(store.removals, [])
     }
 
+    struct SaveFailed: Error {}
+
+    /// A sign-in whose token can't be saved leaves the stored token and handle as they were.
+    func testAFailedTokenSaveLeavesTheStoredPairAsItWas() async {
+        store.token = Self.bobToken
+        store.handle = "bob"
+        store.tokenSaveError = SaveFailed()
+        scriptSignIn(Self.aliceToken, handle: "alice")
+
+        do {
+            let handle = try await client.connect(account: DeletionHarness.account)
+            XCTFail("expected the save to fail, got \(handle)")
+        } catch {}
+
+        XCTAssertEqual(store.token, Self.bobToken)
+        XCTAssertEqual(store.handle, "bob")
+        XCTAssertEqual(presented, [])
+    }
+
+    /// A sign-in whose handle can't be saved removes the token it wrote, so no token is left beside
+    /// another sign-in's handle.
+    func testAFailedHandleSaveRemovesTheTokenItWrote() async {
+        store.token = Self.bobToken
+        store.handle = "bob"
+        store.handleSaveError = SaveFailed()
+        scriptSignIn(Self.aliceToken, handle: "alice")
+
+        do {
+            let handle = try await client.connect(account: DeletionHarness.account)
+            XCTFail("expected the save to fail, got \(handle)")
+        } catch {}
+
+        XCTAssertNil(store.token)
+        XCTAssertEqual(store.handle, "bob")
+        XCTAssertEqual(store.removals, ["token"])
+        XCTAssertEqual(presented, [])
+    }
+
     /// Connected as alice while another Arkavo app stored bob's session: the live socket isn't taken for
     /// the stored session; it is closed and the stored one is connected.
     func testAConnectedClientDoesNotTakeAnotherStoredSessionForItsOwn() async throws {

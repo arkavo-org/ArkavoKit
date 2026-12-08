@@ -23,8 +23,17 @@ final class FakeCredentialStore: AccountCredentialStore {
         token = nil
     }
 
-    func saveAuthenticationToken(_ token: String) throws { self.token = token }
-    func saveSharedHandle(_ handle: String) throws { self.handle = handle }
+    /// Errors the token's and the handle's saves throw, leaving the stored value as it was.
+    var tokenSaveError: Error?
+    var handleSaveError: Error?
+    func saveAuthenticationToken(_ token: String) throws {
+        if let tokenSaveError { throw tokenSaveError }
+        self.token = token
+    }
+    func saveSharedHandle(_ handle: String) throws {
+        if let handleSaveError { throw handleSaveError }
+        self.handle = handle
+    }
 
     func deleteSharedHandleAndDID() {
         removals.append("sharedHandleAndDID")

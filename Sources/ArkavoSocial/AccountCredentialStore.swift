@@ -81,8 +81,11 @@ struct KeychainCredentialStore: AccountCredentialStore {
 }
 
 extension AccountCredentialStore {
-    /// Deletes the stored session token only while it is still `token`: read, compared and deleted in one
-    /// turn, so a newer token another Arkavo app wrote meanwhile is left alone. Whether it deleted.
+    /// Deletes the stored session token only while it is still `token`, so a newer token another Arkavo app
+    /// wrote meanwhile is left alone. Read, compared and deleted with no suspension between, so no other task
+    /// in this process writes in between; the keychain has no compare-and-delete, so another process's write
+    /// between the read and the delete is still possible (the window is narrowed, not closed). Whether it
+    /// deleted.
     @discardableResult
     func deleteAuthenticationToken(ifStill token: String) -> Bool {
         guard authenticationToken() == token else { return false }
@@ -91,8 +94,9 @@ extension AccountCredentialStore {
     }
 
     /// Deletes the stored session token only while it is `token`'s account's (`ArkavoClient.isSameAccount`):
-    /// a renewed token of that account goes too, another account's stays. Read, compared and deleted in one
-    /// turn. Whether it deleted.
+    /// a renewed token of that account goes too, another account's stays. Read, compared and deleted with no
+    /// suspension between, as `deleteAuthenticationToken(ifStill:)`: atomic within this process only. Whether
+    /// it deleted.
     @discardableResult
     func deleteAuthenticationToken(ifSameAccountAs token: String) -> Bool {
         guard let stored = authenticationToken(), ArkavoClient.isSameAccount(stored, token) else { return false }

@@ -509,10 +509,17 @@ public final class ArkavoClient: NSObject {
             guard isCurrent() else {
                 throw CancellationError()
             }
-            // The handle first: should the token's write fail, no token is left
-            // beside a stale handle, so the next connect runs the ceremony.
-            try credentialStore.saveSharedHandle(reply.handle)
+            // The token, then the handle, so a failed write never leaves a token
+            // beside another sign-in's handle: should the token's write fail, the
+            // stored pair is as it was; should the handle's, the token this sign-in
+            // wrote is removed again, and the next connect runs the ceremony.
             try credentialStore.saveAuthenticationToken(reply.token)
+            do {
+                try credentialStore.saveSharedHandle(reply.handle)
+            } catch {
+                credentialStore.deleteAuthenticationToken(ifStill: reply.token)
+                throw error
+            }
             // Within the 300 s the token can open a session. A failed open is
             // only no session: the sign-in goes on.
             await passkeySessions.open(token: reply.token, via: passkeySessionEndpoint)
