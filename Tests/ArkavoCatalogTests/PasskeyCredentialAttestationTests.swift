@@ -434,6 +434,26 @@ struct PasskeyCredentialAttestationTests {
         withCWTClaims(.map([(.text("arkavo_handle"), value)]))
     }
 
+    /// authnz-rs's golden vector with the handle verifies, and is the golden payload under the header this fixture writes.
+    @Test
+    func goldenHandleAttestationVerifies() throws {
+        let bytes = Fixture.goldenHandleAttestation
+        #expect(bytes.count == 436)
+        let envelope = try Attestation.envelope(bytes)
+        #expect(envelope.keyID == Fixture.goldenKID)
+        let credential = try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: Self.later)
+        #expect(credential.handle.map { Array($0.utf8) } == Array("alice.arkavo.social".utf8))
+        #expect(Array(credential.subject.utf8) == Array(Fixture.subject.utf8))
+        #expect(credential.credentialID == Data(0..<16))
+        #expect(credential.issuedAt == 1_760_000_000)
+        #expect(credential.publicKey.x963Representation == Fixture.credentialPrivateKey.publicKey.x963Representation)
+
+        // Protected header: bytes 4..<110 (bstr head 58 6a). Payload: 114..<370 here, 78..<334 in the golden vector.
+        let header = Fixture.goldenProtected + [(.uint(15), .map([(.text("arkavo_handle"), .text("alice.arkavo.social"))]))]
+        #expect(TestCBOR.map(header).data == bytes[4..<110])
+        #expect(bytes[114..<370] == Self.golden[78..<334])
+    }
+
     @Test
     func theHandleConstantsAreTheContractValues() {
         #expect(Attestation.cwtClaimsLabel == 15)

@@ -109,6 +109,15 @@ struct CatalogBundleVerifierTests {
         #expect(verified != golden)
     }
 
+    /// authnz-rs's golden attestation with the handle, in a bundle: the verified pointer carries `alice`.
+    @Test
+    func theGoldenHandleAttestationVerifiesInABundle() async throws {
+        let verified = try await Self.verify(Fixture.bundle(credential: Fixture.goldenHandleAttestation))
+        #expect(verified.pointer.seq == 7)
+        #expect(verified.handle.map { Array($0.utf8) } == Array("alice.arkavo.social".utf8))
+        #expect(verified.username.map { Array($0.utf8) } == Array("alice".utf8))
+    }
+
     /// A `/2` pointer verifies like P7, and the verified pointer carries its `indexHash`. Readers decode both schemas: the
     /// node still serves a stored `/1` until the creator's next publish.
     @Test
