@@ -39,10 +39,16 @@ public final class ScreenAudioSource: NSObject, AudioSource, @unchecked Sendable
         }
     }
 
-    private let sampleHandler = OSAllocatedUnfairLock<((CMSampleBuffer) -> Void)?>(uncheckedState: nil)
+    /// The sample handler, held as a struct field. A function stored directly as a lock's state is wrapped again on
+    /// every access, so each sample would be delivered through a longer chain of calls than the one before.
+    private struct SampleHandler {
+        var call: ((CMSampleBuffer) -> Void)?
+    }
+
+    private let sampleHandler = OSAllocatedUnfairLock(uncheckedState: SampleHandler())
     public var onSample: ((CMSampleBuffer) -> Void)? {
-        get { sampleHandler.withLockUnchecked { $0 } }
-        set { sampleHandler.withLockUnchecked { $0 = newValue } }
+        get { sampleHandler.withLockUnchecked { $0.call } }
+        set { sampleHandler.withLockUnchecked { $0.call = newValue } }
     }
 
     // MARK: - Properties

@@ -649,7 +649,12 @@ private final class SimpleAudioSource: AudioSource, @unchecked Sendable {
     let sourceID: String
     let sourceName = "Simple"
     let format = AudioFormat(sampleRate: 48_000, channels: 2, bitDepth: 16, formatID: kAudioFormatLinearPCM)
-    private let state = OSAllocatedUnfairLock<(active: Bool, onSample: ((CMSampleBuffer) -> Void)?)>(uncheckedState: (false, nil))
+    private struct State {
+        var active = false
+        var onSample: ((CMSampleBuffer) -> Void)?
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     var isActive: Bool { state.withLockUnchecked { $0.active } }
     var onSample: ((CMSampleBuffer) -> Void)? {
