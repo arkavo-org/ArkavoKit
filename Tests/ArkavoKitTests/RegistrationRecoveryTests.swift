@@ -848,8 +848,8 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertEqual(registration.handle, "alice")
     }
 
-    /// The wait an app is shown is at most five minutes, whatever the record says; the passkey is still
-    /// kept until the record's own time.
+    /// The wait an app is shown is at most five minutes, whatever the record says. From 0.35.1 so is how
+    /// long a record holds the passkey: a record that says later was written under a clock that was ahead.
     func testTheReportedWaitIsAtMostFiveMinutes() async throws {
         let far = clock.now.addingTimeInterval(24 * 60 * 60)
         let cap = clock.now.addingTimeInterval(ArkavoClient.maxReportedRetryWait)
@@ -857,17 +857,18 @@ final class RegistrationRecoveryTests: XCTestCase {
         store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: far, created: false)]
 
         XCTAssertEqual(try pending()?.retryAfter, cap)
-        XCTAssertEqual(try pending()?.finalAfter, far)
+        XCTAssertEqual(try pending()?.finalAfter, cap)
+        XCTAssertLessThan(cap, far)
         script([Self.signInOptions, Self.unknownPasskey])
         await expectUnconfirmed(retryAfter: cap) { try await client.confirmRegistration() }
         XCTAssertTrue(reporter.unknown.isEmpty)
 
-        // A long Retry-After is kept for the passkey but bounded for the app.
+        // A long Retry-After is bounded for the app and, from 0.35.1, for the passkey.
         store.unconfirmed = []
         let pendingAnswer: ScriptedHTTP.Outcome = .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "3600"])
         scriptFinish(.failure(URLError(.timedOut)), then: [Self.signInOptions, pendingAnswer])
         await expectUnconfirmed(retryAfter: cap) { try await register() }
-        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(3600))
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, cap)
     }
 
     /// The "names no account" texts are the public constants, so an app can match them safely.
@@ -1101,7 +1102,7 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertTrue(reported.isEmpty)
     }
 
-    /// A long `Retry-After` keeps the passkey that long, but the wait handed out is at most five minutes.
+    /// A long `Retry-After`: the wait handed out, and how long the passkey is held, are at most five minutes.
     func testAnInconclusiveWaitIsCappedAtFiveMinutes() async throws {
         let attempt = try pendingAttempt()
         script([Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": "3600"])])
@@ -1109,7 +1110,7 @@ final class RegistrationRecoveryTests: XCTestCase {
         let result = try await check(attempt)
 
         XCTAssertEqual(result, .inconclusive(reason: .pending, retryAfter: clock.now.addingTimeInterval(ArkavoClient.maxReportedRetryWait)))
-        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(3600))
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(ArkavoClient.maxStoredRetryAfter))
     }
 
     func testACheckThatOpensASessionReturnsItsFirstRenewal() async throws {
@@ -1140,5 +1141,88 @@ final class RegistrationRecoveryTests: XCTestCase {
             XCTAssertEqual(text, ArkavoClient.signInTokenNamesNoAccount)
         }
         XCTAssertTrue(reported.isEmpty)
+    }
+
+    // MARK: - 0.35.1: how long a record can hold a passkey
+
+    func testRetryAfterIsReadAsDeltaSecondsAndHeldToFiveMinutes() {
+        XCTAssertEqual(ArkavoClient.retryAfterSeconds("60"), 60)
+        XCTAssertEqual(ArkavoClient.retryAfterSeconds(" 90 "), 90)
+        XCTAssertEqual(ArkavoClient.retryAfterSeconds("0"), 0)
+        XCTAssertEqual(ArkavoClient.retryAfterSeconds("3600"), ArkavoClient.maxStoredRetryAfter)
+        XCTAssertEqual(ArkavoClient.retryAfterSeconds("99999999999999999999999"), ArkavoClient.maxStoredRetryAfter)
+        for value in [nil, "", "inf", "infinity", "nan", "1e9", "-5", "+5", "5.5", "Wed, 21 Oct 2026 07:28:00 GMT"] {
+            XCTAssertNil(ArkavoClient.retryAfterSeconds(value), value ?? "nil")
+        }
+    }
+
+    /// A 503's long wait holds the passkey at most five minutes; one that isn't delta-seconds, 30 s.
+    func testAPendingAnswersWaitIsHeldToFiveMinutes() async throws {
+        for (header, held) in [("86400", ArkavoClient.maxStoredRetryAfter), ("inf", 30), ("nan", 30), ("1e9", 30)] {
+            let attempt = try pendingAttempt()
+            clock.now = attempt.retryAfter
+            script([Self.signInOptions, .answer(503, #"{"error":"registration_pending"}"#, headers: ["Retry-After": header])])
+
+            let result = try await check(attempt)
+
+            XCTAssertEqual(result, .inconclusive(reason: .pending, retryAfter: clock.now.addingTimeInterval(held)), header)
+            XCTAssertEqual(store.unconfirmed.first?.notBefore, clock.now.addingTimeInterval(held), header)
+        }
+    }
+
+    /// A record written while the device's clock was a month ahead is brought back to five minutes
+    /// from now and saved, so it runs out then: identity's "no such account" is final after that.
+    func testARecordWrittenWhileTheClockWasAheadRunsOutWithinTheHold() async throws {
+        let ahead = clock.now.addingTimeInterval(30 * 24 * 3600)
+        store.unconfirmed = [UnconfirmedRegistration(
+            credentialID: ScriptedRegistrations.credentialID(1), notBefore: ahead, created: false,
+            handle: "alice", startedAt: ahead.addingTimeInterval(-90), app: Self.thisApp
+        )]
+        let held = clock.now.addingTimeInterval(ArkavoClient.maxRecordHold)
+
+        let attempt = try XCTUnwrap(pending())
+
+        XCTAssertEqual(attempt.retryAfter, held)
+        XCTAssertEqual(attempt.finalAfter, held)
+        XCTAssertEqual(store.unconfirmed.first?.notBefore, held)
+
+        // Read again once that time has come: it isn't pushed out again.
+        clock.now = held
+        XCTAssertEqual(try pending()?.retryAfter, clock.now)
+        script([Self.signInOptions, Self.unknownPasskey])
+
+        let result = try await check(try XCTUnwrap(pending()))
+
+        XCTAssertEqual(result, .noAccount)
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+    }
+
+    /// The day after identity said "created" still counts from the record's own time, once brought back.
+    func testACreatedRecordWrittenAheadKeepsItsDayFromTheHold() throws {
+        let ahead = clock.now.addingTimeInterval(365 * 24 * 3600)
+        store.unconfirmed = [UnconfirmedRegistration(credentialID: ScriptedRegistrations.credentialID(1), notBefore: ahead, created: true)]
+        let held = clock.now.addingTimeInterval(ArkavoClient.maxRecordHold)
+
+        XCTAssertEqual(try pending()?.finalAfter, held.addingTimeInterval(ArkavoClient.createdAccountGrace))
+    }
+
+    /// This client's own copy is brought back too, even when the device's records can't be read.
+    func testThisClientsOwnCopyIsHeldToTheClockToo() throws {
+        client.unconfirmedInMemory = [UnconfirmedRegistration(
+            credentialID: ScriptedRegistrations.credentialID(1), notBefore: clock.now.addingTimeInterval(86400), created: false
+        )]
+        store.unconfirmedUnreadable = true
+
+        XCTAssertEqual(try pending()?.finalAfter, clock.now.addingTimeInterval(ArkavoClient.maxRecordHold))
+    }
+
+    /// Records within the hold are left as they are.
+    func testRecordsWithinTheHoldAreUnchanged() throws {
+        let attempt = try pendingAttempt()
+        let before = store.unconfirmed
+
+        XCTAssertEqual(try pending(), attempt)
+        XCTAssertEqual(store.unconfirmed, before)
+        XCTAssertEqual(attempt.finalAfter, clock.now.addingTimeInterval(ArkavoClient.registrationCommitWindow))
     }
 }
