@@ -94,6 +94,7 @@ struct CatalogFieldTests {
         "https://example.com/a?x=1#y",
         "https://example.com?x",
         "https://example.com#y",
+        "https://arkavo.net/attr/official/value/0715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
     ])
     func acceptedAttribute(_ value: String) {
         #expect(CatalogField.isAttributeFQN(value))
