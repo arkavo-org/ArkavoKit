@@ -30,8 +30,9 @@ struct CatalogPublicationCheckTests {
         return try! JSONSerialization.data(withJSONObject: manifest)
     }
 
-    static func recordingPolicy(uuid: Any = "0b0e6f7c-0000-4000-8000-000000000001") -> [String: Any] {
-        ["uuid": uuid, "body": ["dataAttributes": [["attribute": campaign]], "dissem": [String]()],
+    static func recordingPolicy(uuid: Any = "0b0e6f7c-0000-4000-8000-000000000001",
+                                attributes: Any = [["attribute": campaign]]) -> [String: Any] {
+        ["uuid": uuid, "body": ["dataAttributes": attributes, "dissem": [String]()],
          "arkavo:classification": "general"]
     }
 
@@ -209,6 +210,14 @@ struct CatalogPublicationCheckTests {
         let purchase = [["attribute": "https://arkavo.net/attr/purchase/value/\(uuid)"]]
         #expect(Self.checkEnvelope(Self.envelope(attributes: purchase), owner: uuid) == nil)
         #expect(Self.checkEnvelope(Self.envelope(attributes: purchase), owner: "owner") == .attribute)
+        let official = [["attribute": "https://arkavo.net/attr/official/value/\(uuid)"]]
+        #expect(Self.checkEnvelope(Self.envelope(attributes: official), owner: uuid) == nil)
+        #expect(Self.checkEnvelope(Self.envelope(attributes: official), owner: "owner") == .attribute)
+        #expect(Self.checkEnvelope(Self.envelope(attributes: official), owner: "1715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
+            == .attribute)
+        let officialUppercase = [["attribute": "https://arkavo.net/attr/official/value/\(uuid.uppercased())"]]
+        #expect(Self.checkEnvelope(Self.envelope(attributes: officialUppercase), owner: uuid) == .attribute)
+        #expect(Self.checkEnvelope(Self.envelope(attributes: official), owner: uuid.uppercased()) == .attribute)
         #expect(Self.checkEnvelope(Self.envelope(attributes: [["attribute": "https://arkavo.net/attr/creator/value/arkavo:\(uuid)"]]),
                                    owner: "arkavo:\(uuid)") == .attribute)
         #expect(Self.checkEnvelope(Self.envelope(attributes: [["attribute": "https://patreon.arkavo.com/attr/campaign/value/a1"]]))
@@ -238,6 +247,7 @@ struct CatalogPublicationCheckTests {
             [["attribute": Self.campaign], ["attribute": Self.other]],
             [["attribute": Self.campaign], ["attribute": "https://arkavo.net/attr/creator/value/owner"]],
             [["attribute": "https://arkavo.net/attr/purchase/value/someone-else"]],
+            [["attribute": "https://arkavo.net/attr/official/value/someone-else"]],
             [["attribute": "https://patreon.arkavo.com/attr/tier/value/1"]],
             [["attribute": "https://arkavo.net/attr/creator/value/someone-else"]],
             [["name": Self.campaign]],
@@ -268,19 +278,21 @@ struct CatalogPublicationCheckTests {
         return archive.data!
     }
 
-    static func catalog(_ count: Int, metadataIDs: [String]? = nil,
-                        metadata: [Int: Data] = [:]) -> CreatorCatalog {
-        CreatorCatalog(owner: "owner", entries: (0..<count).map { index in
+    static func catalog(_ count: Int, metadataIDs: [String]? = nil, metadata: [Int: Data] = [:], owner: String = "owner",
+                        attributes: Any = [["attribute": campaign]]) -> CreatorCatalog {
+        CreatorCatalog(owner: owner, entries: (0..<count).map { index in
             CreatorCatalog.Entry(contentID: "rec-\(index)", version: 1, payloadHash: CreatorCatalogTests.hex(index),
                                  payloadSize: 1, metadata: metadata[index]
-                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? id(0x200 + index)))))
+                                     ?? ztdf(manifest(metadataPolicy(uuid: metadataIDs?[index] ?? id(0x200 + index),
+                                                                     attributes: attributes))))
         })
     }
 
-    static func recordings(_ count: Int) -> [String: Data] {
+    static func recordings(_ count: Int, attributes: Any = [["attribute": campaign]]) -> [String: Data] {
         var recordings: [String: Data] = [:]
         for index in 0..<count {
-            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: id(0x100 + index)),
+            recordings[CreatorCatalogTests.hex(index)] = manifest(recordingPolicy(uuid: id(0x100 + index),
+                                                                                  attributes: attributes),
                                                                   mimeType: "video/mp4")
         }
         return recordings
@@ -327,6 +339,33 @@ struct CatalogPublicationCheckTests {
             ["uuid": Self.id(0x100), "body": ["dataAttributes": withExtraKey, "dissem": [String]()]], mimeType: "video/mp4")
         let metadata = Self.ztdf(Self.manifest(Self.metadataPolicy(attributes: withExtraKey)))
         #expect(throws: Never.self) { try Self.checkCatalog(Self.catalog(1, metadata: [0: metadata]), recordings: recordings) }
+    }
+
+    /// A catalog sealed under its owner's official value: every recording, and its metadata, must carry that value.
+    @Test func anOfficialCatalogsRecordingsCarryTheOfficialValue() {
+        let owner = "0715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+        let official = [["attribute": CatalogEnvelope.officialAttribute(subject: owner)]]
+        let envelope = Self.envelope(attributes: official)
+        #expect(throws: Never.self) {
+            try Self.checkCatalog(Self.catalog(3, owner: owner, attributes: official), envelope: envelope,
+                                  recordings: Self.recordings(3, attributes: official))
+        }
+        // Recordings and metadata that carry another value, such as the campaign's, don't fit it.
+        #expect(throws: CatalogPublicationError.lacksCatalogAttribute(0)) {
+            try Self.checkCatalog(Self.catalog(3, owner: owner), envelope: envelope, recordings: Self.recordings(3))
+        }
+        var recordings = Self.recordings(3, attributes: official)
+        recordings[CreatorCatalogTests.hex(1)] = Self.manifest(Self.recordingPolicy(uuid: Self.id(0x101)), mimeType: "video/mp4")
+        let campaignMetadata = Self.ztdf(Self.manifest(Self.metadataPolicy(uuid: Self.id(0x201))))
+        #expect(throws: CatalogPublicationError.lacksCatalogAttribute(1)) {
+            try Self.checkCatalog(Self.catalog(3, metadata: [1: campaignMetadata], owner: owner, attributes: official),
+                                  envelope: envelope, recordings: recordings)
+        }
+        // Another account's catalog can't be sealed under this owner's official value.
+        #expect(throws: CatalogPublicationError.envelope(.attribute)) {
+            try Self.checkCatalog(Self.catalog(3, owner: "1715eaff-1c2d-4e5f-8a9b-0c1d2e3f4a5b", attributes: official),
+                                  envelope: envelope, recordings: Self.recordings(3, attributes: official))
+        }
     }
 
     @Test func theEnvelopesKASIsNotComparedWithTheRecordings() {
