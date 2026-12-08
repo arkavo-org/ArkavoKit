@@ -353,7 +353,11 @@ def lint_waivers(config_path, max_days, history=None, approvals=None, key=None):
         if not match:
             problems.append(f'{vid}: reason must record the detection date as "Detected YYYY-MM-DD"')
             continue
-        detected = dt.date.fromisoformat(match.group(1))
+        try:
+            detected = dt.date.fromisoformat(match.group(1))
+        except ValueError:
+            problems.append(f"{vid}: detection date {match.group(1)} is not a real date")
+            continue
         if detected > today:
             problems.append(f"{vid}: detection date {detected} is in the future")
         first = min(detected, history.get(k, detected))
@@ -367,7 +371,7 @@ def lint_waivers(config_path, max_days, history=None, approvals=None, key=None):
         if until > today + dt.timedelta(days=max_days):
             problems.append(f"{vid}: ignoreUntil {until} is more than {max_days} days from today")
         kind = waiver_kind(reason)
-        if kind == "rated" and "Exception" in reason:
+        if kind == "rated" and re.search(r"\bException\b", reason):
             problems.append(f"{vid}: an exception applies only to an Unrated waiver")
         if kind == "unrated" and re.search(r"\bException\b", reason):
             problems.append(
@@ -375,7 +379,11 @@ def lint_waivers(config_path, max_days, history=None, approvals=None, key=None):
             )
         if kind == "exception":
             m = EXCEPTION_RE.search(reason)
-            approved = dt.date.fromisoformat(m.group(2))
+            try:
+                approved = dt.date.fromisoformat(m.group(2))
+            except ValueError:
+                problems.append(f"{vid}: exception approval date {m.group(2)} is not a real date")
+                continue
             earlier = approvals.get((k, m.group(3)), approved)
             if earlier < approved:
                 problems.append(
@@ -402,34 +410,55 @@ def lint_waivers(config_path, max_days, history=None, approvals=None, key=None):
     return problems
 
 
-def check_unrated_waivers(config_path, unwaived_path, key=None):
-    """Unrated waivers and exceptions must still match an unrated finding.
+NOT_A_RATING = {"UNKNOWN", "UNMAINTAINED"}
+
+
+def ratings(levels):
+    """The ratings among an advisory's levels. An advisory is rated when any source
+    rates it (any level other than UNKNOWN or UNMAINTAINED); it is unrated when it
+    has an UNKNOWN finding and no rating."""
+    return levels - NOT_A_RATING
+
+
+def check_waiver_ratings(config_path, unwaived_path, key=None):
+    """Every waiver's kind must match its advisory's rating in a scan without waivers.
 
     osv-scanner drops waived findings from the gated results, so only the scan without
-    waivers shows whether an advisory has gained a rating (or a newer alias that has one).
+    waivers shows an advisory's rating (or a newer alias's). An Unrated waiver or
+    exception fails once its advisory is rated. A waiver not marked Unrated fails while
+    its advisory is unrated, so the 7-day rule cannot be skipped by leaving out the
+    prefix. A waiver whose advisory the scan no longer reports, or one for a MEDIUM, LOW
+    or unmaintained finding (which needs no waiver), is left to the expiry rules.
     """
     config = load_waivers(config_path)
-    ids = [
-        e["id"] for e in config.get("IgnoredVulns", [])
-        if e.get("id") and waiver_kind(str(e.get("reason", ""))) != "rated"
+    entries = [
+        (e["id"], waiver_kind(str(e.get("reason", ""))))
+        for e in config.get("IgnoredVulns", [])
+        if isinstance(e.get("id"), str) and e["id"]
     ]
-    if not ids:
+    if not entries:
         return []
-    if not os.path.exists(unwaived_path) or os.path.getsize(unwaived_path) == 0:
-        return [f"no unwaived scan results at {unwaived_path}; cannot check Unrated waivers"]
+    if not unwaived_path or not os.path.exists(unwaived_path) or os.path.getsize(unwaived_path) == 0:
+        return [f"no unwaived scan results at {unwaived_path}; cannot check the waivers' ratings"]
     key = same(key)
     findings, _ = collect(unwaived_path)
     problems = []
-    for vid in ids:
+    for vid, kind in entries:
         levels = {
             f["level"] for f in findings
             if any(key(i) == key(vid) for i in f["ids"].split(", "))
         }
-        rated = levels - {"UNKNOWN", "UNMAINTAINED"}
-        if rated:
+        rated = ratings(levels)
+        if kind != "rated":
+            if rated:
+                problems.append(
+                    f"{vid}: waived as unrated but now rated {', '.join(sorted(rated))}; "
+                    "rewrite the waiver under that rating's rule"
+                )
+        elif "UNKNOWN" in levels and not rated:
             problems.append(
-                f"{vid}: waived as unrated but now rated {', '.join(sorted(rated))}; "
-                "rewrite the waiver under that rating's rule"
+                f"{vid}: the advisory is unrated; start the reason with \"Unrated.\" "
+                f"(at most {UNRATED_DAYS} days after detection, then only a named exception)"
             )
     return problems
 
@@ -448,7 +477,7 @@ def main():
     parser.add_argument(
         "--unwaived",
         help="osv-scanner results from a scan without waivers; checks that every "
-        "Unrated waiver still covers an unrated finding",
+        "waiver's kind (Unrated or rated) matches its advisory's rating",
     )
     args = parser.parse_args()
 
@@ -474,7 +503,7 @@ def main():
         return 2
     problems = lint_waivers(args.config, args.max_waiver_days, history, approvals, key)
     if args.unwaived and not problems:
-        problems = check_unrated_waivers(args.config, args.unwaived, key)
+        problems = check_waiver_ratings(args.config, args.unwaived, key)
     for problem in problems:
         print(f"::error file={args.config}::{problem}")
     if problems:
