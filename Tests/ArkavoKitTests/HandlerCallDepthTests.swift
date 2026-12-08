@@ -24,6 +24,7 @@ final class HandlerCallDepthTests: XCTestCase {
         for _ in 0 ..< reads { _ = camera.onFrame }
         camera.onFrame?(buffer)
 
+        XCTAssertEqual(depths.calls, 2, "the handler must run for its depth to be measured")
         XCTAssertLessThan(depths.growth, allowedGrowth, "the frame handler is called deeper after \(reads) reads")
     }
 
@@ -37,6 +38,7 @@ final class HandlerCallDepthTests: XCTestCase {
         for _ in 0 ..< reads { _ = source.onSample }
         source.onSample?(buffer)
 
+        XCTAssertEqual(depths.calls, 2, "the handler must run for its depth to be measured")
         XCTAssertLessThan(depths.growth, allowedGrowth, "the sample handler is called deeper after \(reads) reads")
     }
 
@@ -50,35 +52,41 @@ final class HandlerCallDepthTests: XCTestCase {
         for _ in 0 ..< reads { _ = encoder.onFrame }
         encoder.onFrame?(frame)
 
+        XCTAssertEqual(depths.calls, 2, "the handler must run for its depth to be measured")
         XCTAssertLessThan(depths.growth, allowedGrowth, "the encoded-frame handler is called deeper after \(reads) reads")
     }
 
-    /// No lock or mutex in the library holds a function as its state: not a bare one, an optional one, or one in a tuple.
-    /// A struct field is not wrapped again, so a handler goes in a struct.
+    /// No lock or mutex in the library holds a function as its state: not a bare one, an optional one, one in a tuple, or
+    /// one behind a typealias declared in Sources. A struct field is not wrapped again, so a handler goes in a struct.
+    ///
+    /// The scan reads a state type written inside `<…>` on one line. An inferred state (`OSAllocatedUnfairLock(initialState:)`
+    /// with no type written) and a declaration split across lines are not seen.
     func testNoLockHoldsAFunctionAsItsState() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources")
         let walker = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-        var files = 0
+        var files: [(name: String, lines: [String])] = []
+        for case let file as URL in walker where file.pathExtension == "swift" {
+            files.append((file.lastPathComponent, try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")))
+        }
+        let aliases = Set(files.flatMap { $0.lines.compactMap(Self.functionAlias) })
         var declarations = 0
         var found: [String] = []
-        for case let file as URL in walker where file.pathExtension == "swift" {
-            files += 1
-            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-            for (index, line) in lines.enumerated() {
+        for file in files {
+            for (index, line) in file.lines.enumerated() {
                 let code = line.trimmingCharacters(in: .whitespaces)
                 guard !code.hasPrefix("//") else { continue }
                 for state in Self.lockStateTypes(in: code) {
                     declarations += 1
-                    if state.contains("->") {
-                        found.append("\(file.lastPathComponent):\(index + 1): \(state)")
+                    if Self.holdsFunction(state, aliases: aliases) {
+                        found.append("\(file.name):\(index + 1): \(state)")
                     }
                 }
             }
         }
         XCTAssertEqual(found, [], "hold the function in a struct field instead")
         // The scan reads the tree: these fail if it stops finding the files or the declarations.
-        XCTAssertGreaterThan(files, 100)
+        XCTAssertGreaterThan(files.count, 100)
         XCTAssertGreaterThan(declarations, 15)
     }
 
@@ -90,6 +98,29 @@ final class HandlerCallDepthTests: XCTestCase {
         XCTAssertEqual(Self.lockStateTypes(in: "let c = OSAllocatedUnfairLock<(task: Task<Void, Never>?, done: Bool)>(uncheckedState: (nil, false))"),
                        ["(task: Task<Void, Never>?, done: Bool)"])
         XCTAssertEqual(Self.lockStateTypes(in: "let d = OSAllocatedUnfairLock(initialState: Handler())"), [])
+
+        XCTAssertEqual(Self.functionAlias(in: "    public typealias FrameHandler = @Sendable (Data) -> Void"), "FrameHandler")
+        XCTAssertEqual(Self.functionAlias(in: "typealias Pair<T> = (T, T)"), nil)
+        let aliases: Set<String> = ["FrameHandler"]
+        XCTAssertTrue(Self.holdsFunction("((Int) -> Void)?", aliases: aliases))
+        XCTAssertTrue(Self.holdsFunction("FrameHandler?", aliases: aliases))
+        XCTAssertTrue(Self.holdsFunction("(handler: FrameHandler, count: Int)", aliases: aliases))
+        XCTAssertFalse(Self.holdsFunction("FrameHandlerState", aliases: aliases))
+        XCTAssertFalse(Self.holdsFunction("(task: Task<Void, Never>?, done: Bool)", aliases: aliases))
+    }
+
+    /// The name a line's `typealias` gives to a function type, or nil.
+    static func functionAlias(in line: String) -> String? {
+        guard let match = line.firstMatch(of: /typealias\s+([A-Za-z_][A-Za-z0-9_]*)[^=]*=(.*)/),
+              match.output.2.contains("->") else { return nil }
+        return String(match.output.1)
+    }
+
+    /// Whether a lock state type is, or holds at top level, a function: an arrow, or a function typealias named on its own.
+    static func holdsFunction(_ state: String, aliases: Set<String>) -> Bool {
+        if state.contains("->") { return true }
+        let names = state.split { !($0.isLetter || $0.isNumber || $0 == "_") }
+        return names.contains { aliases.contains(String($0)) }
     }
 
     /// The generic argument of each `OSAllocatedUnfairLock<…>` and `Mutex<…>` on a line, with nested angle brackets.
@@ -130,10 +161,11 @@ final class HandlerCallDepthTests: XCTestCase {
     }
 }
 
-/// The stack address inside each handler call, first and last.
+/// The stack address inside each handler call, first and last, and how many calls there were.
 private final class Depths: @unchecked Sendable {
     private var first: Int?
     private var last: Int?
+    private(set) var calls = 0
 
     var growth: Int { (first ?? 0) - (last ?? 0) }
 
@@ -141,6 +173,7 @@ private final class Depths: @unchecked Sendable {
         let address = stackAddress()
         if first == nil { first = address }
         last = address
+        calls += 1
     }
 }
 
