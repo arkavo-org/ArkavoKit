@@ -1263,11 +1263,11 @@ final class RegistrationRecoveryTests: XCTestCase {
         let sentAt = clock.now
         scriptFinish(Self.registered, then: [Self.openRefused])
         var atSend: [UnconfirmedRegistration] = []
-        var offeredAtSend: PendingRegistration?? = .none
+        var offeredAtSend: Result<PendingRegistration?, Error>?
         var heldAtSend: UnconfirmedRegistration?
         onRegisterSent { [unowned self] in
             atSend = store.unconfirmed
-            offeredAtSend = .some(try? client.pendingRegistration())
+            offeredAtSend = Result { try client.pendingRegistration() }
             heldAtSend = client.unconfirmedRegistration(ScriptedRegistrations.credentialID(1))
         }
 
@@ -1278,7 +1278,7 @@ final class RegistrationRecoveryTests: XCTestCase {
             created: false, handle: "alice", startedAt: sentAt, app: Self.thisApp
         )])
         // Not offered while this client waits on it; the passkey is still kept meanwhile.
-        XCTAssertEqual(offeredAtSend, .some(nil))
+        XCTAssertNil(try XCTUnwrap(offeredAtSend).get())
         XCTAssertNotNil(heldAtSend)
         // Created: the answer settles it.
         XCTAssertTrue(store.unconfirmed.isEmpty)
@@ -1364,12 +1364,12 @@ final class RegistrationRecoveryTests: XCTestCase {
             handle: "bob", startedAt: clock.now.addingTimeInterval(-30), app: Self.thisApp
         )]
         scriptFinish(Self.registered, then: [Self.openRefused])
-        var offeredAtSend: PendingRegistration?
-        onRegisterSent { [unowned self] in offeredAtSend = try? client.pendingRegistration() }
+        var offeredAtSend: Result<PendingRegistration?, Error>?
+        onRegisterSent { [unowned self] in offeredAtSend = Result { try client.pendingRegistration() } }
 
         _ = try await register()
 
-        XCTAssertEqual(offeredAtSend?.handle, "bob")
+        XCTAssertEqual(try XCTUnwrap(offeredAtSend).get()?.handle, "bob")
         XCTAssertEqual(try pending()?.handle, "bob")
     }
 
