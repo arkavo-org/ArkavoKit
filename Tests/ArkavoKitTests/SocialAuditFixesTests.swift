@@ -823,6 +823,8 @@ final class SocialAuditFixesTests: XCTestCase {
         let store = FakeCredentialStore(token: "cached-cwt-token", handle: "alice")
         client.credentialStore = store
         client.currentState = .connected
+        // As `connect` leaves it: the token this client connected with.
+        client.connectedToken = "cached-cwt-token"
         let session = URLSession(configuration: .ephemeral)
         client.session = session
         client.webSocket = session.webSocketTask(with: URL(string: "wss://kas.example.test")!)
@@ -835,10 +837,10 @@ final class SocialAuditFixesTests: XCTestCase {
         XCTAssertEqual(store.token, "cached-cwt-token")
         XCTAssertTrue(store.removals.isEmpty)
 
-        // Subsequent explicit disconnect() must still delete the Keychain auth token.
+        // Subsequent explicit disconnect() must still delete the Keychain auth token this client connected with.
         await client.disconnect()
         XCTAssertEqual(client.currentState, .disconnected)
-        XCTAssertNil(store.token, "Explicit disconnect() must delete the auth token even after tearDownConnection")
+        XCTAssertNil(store.token, "Explicit disconnect() must delete the connected token even after tearDownConnection")
         XCTAssertEqual(store.removals, ["token"])
     }
 

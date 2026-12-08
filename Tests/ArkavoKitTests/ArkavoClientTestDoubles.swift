@@ -23,6 +23,9 @@ final class FakeCredentialStore: AccountCredentialStore {
         token = nil
     }
 
+    func saveAuthenticationToken(_ token: String) throws { self.token = token }
+    func saveSharedHandle(_ handle: String) throws { self.handle = handle }
+
     func deleteSharedHandleAndDID() {
         removals.append("sharedHandleAndDID")
         handle = nil
