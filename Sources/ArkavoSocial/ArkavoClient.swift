@@ -159,6 +159,16 @@ public final class ArkavoClient: NSObject {
         try await self.passkeyCeremony(account: account)
     }
 
+    /// Opens the socket presenting `token` and swaps keys. On a failure, or once `isCurrent` says the
+    /// attempt was superseded, the socket it opened is closed. A seam: tests replace it.
+    lazy var openSocket: @MainActor (_ token: String, _ isCurrent: @escaping @MainActor () -> Bool) async throws -> Void = { [unowned self] token, isCurrent in
+        try await self.openSocketAndSwapKeys(presenting: token, isCurrent: isCurrent)
+    }
+
+    /// The session token this client's latest `connect` adopted. `disconnect()` removes the stored token
+    /// only while it is still this one.
+    var connectedToken: String?
+
     /// Performs an identity REST request. Used by the passkey ceremony (both
     /// `/authenticate` requests) and the account-deletion and Apple-link requests.
     var httpData: @MainActor (URLRequest) async throws -> (Data, URLResponse) = ArkavoClient.http3Data(for:)
@@ -374,6 +384,19 @@ public final class ArkavoClient: NSObject {
     /// true when no account is asked for. Otherwise whether the token's CWT `sub`
     /// (read without a signature check; the server verifies the token) is `account`,
     /// compared as a UUID. A missing or unreadable token is no account's session.
+    /// Whether two session tokens are one account's: their CWT `sub`s (read without a signature check)
+    /// name the same account, so a renewed token is its account's; when either can't be read, whether
+    /// they are the same token.
+    nonisolated static func isSameAccount(_ first: String, _ second: String) -> Bool {
+        guard let firstSubject = CWTSubject.sub(fromToken: first), let secondSubject = CWTSubject.sub(fromToken: second) else {
+            return first == second
+        }
+        if let firstAccount = UUID(uuidString: firstSubject), let secondAccount = UUID(uuidString: secondSubject) {
+            return firstAccount == secondAccount
+        }
+        return firstSubject == secondSubject
+    }
+
     private nonisolated static func isSession(token: String?, of account: UUID?) -> Bool {
         guard let account else { return true }
         guard let token, let subject = CWTSubject.sub(fromToken: token) else { return false }
@@ -387,15 +410,18 @@ public final class ArkavoClient: NSObject {
     /// - With no `account`, whichever account it is. With no session, the passkey
     ///   the person picks names the account.
     /// - With an `account`, a cached session of `account` (its token's `sub`) is
-    ///   reused without a sheet; one of another account, or one whose token names
-    ///   no readable account, is dropped and the scoped ceremony runs: a live
-    ///   socket is torn down, the stored token is deleted, and the sheet offers
-    ///   only `account`'s passkeys.
+    ///   reused without a sheet; with one of another account, or one whose token
+    ///   names no readable account, the scoped ceremony runs: a live socket is
+    ///   closed and the sheet offers only `account`'s passkeys. The stored token is
+    ///   left until the ceremony's own replaces it, so a cancelled sheet costs no
+    ///   session.
     ///
-    /// Connected but with no stored handle to return, it likewise tears down the
-    /// live socket (pending message handlers fail), deletes the stored token and
-    /// shows a passkey sheet. A stored token the server refuses is deleted and the
-    /// ceremony runs.
+    /// Connected but with no stored handle to return, or when the stored token is
+    /// no longer this client's account's, it likewise closes the live socket
+    /// (pending message handlers fail) and signs in again. A stored token
+    /// the server refuses is removed, only while it is still the one presented, and
+    /// the ceremony runs. The socket always presents the token this sign-in
+    /// adopted, so the handle returned is the socket's account's.
     ///
     /// - Parameter account: the account to sign in; `nil` lets the passkey choose.
     /// - Returns: the signed-in account's handle.
@@ -414,17 +440,25 @@ public final class ArkavoClient: NSObject {
             // so transient network drops can reconnect using the cached session.
             tearDownConnection(error: ArkavoError.connectionFailed("Reconnecting after error"))
         case .connected:
-            let handle = KeychainManager.getArkavoHandle()
-            if Self.keepsConnectedSession(token: KeychainManager.getAuthenticationToken(), handle: handle, account: account),
+            let storedToken = credentialStore.authenticationToken()
+            let handle = credentialStore.sharedHandle()
+            if let storedToken, let connectedToken, Self.isSameAccount(storedToken, connectedToken),
+               Self.keepsConnectedSession(token: storedToken, handle: handle, account: account),
                let handle
             {
+                // The stored token may be a renewal of the one this client connected with.
+                self.connectedToken = storedToken
                 print("Already connected, no need to reconnect")
                 return handle
             }
-            // Connected, but no handle to return or not `account`'s session: drop
-            // it (disconnect() also deletes the stored token) and sign in again.
-            print("ArkavoClient: connected session does not fit this sign-in; dropping it")
-            await disconnect()
+            // Connected, but no handle to return, not `account`'s session, or the stored session is no
+            // longer this client's account's (another Arkavo app in the shared keychain group stored
+            // another account's meanwhile): close it and sign in again. The stored token is left: a
+            // sign-in's own token replaces it, so a cancelled sheet costs no session.
+            print("ArkavoClient: connected session does not fit this sign-in; closing it")
+            connectGeneration &+= 1
+            disconnectGeneration &+= 1
+            tearDownConnection(error: ArkavoError.connectionFailed("Connection disconnected"))
         case .connecting, .authenticating:
             throw ArkavoError.invalidState
         }
@@ -433,92 +467,74 @@ public final class ArkavoClient: NSObject {
         let attemptGen = connectGeneration
         let gen = disconnectGeneration
 
+        let isCurrent: @MainActor () -> Bool = { [unowned self] in
+            self.connectGeneration == attemptGen && self.disconnectGeneration == gen
+        }
+
         // Fast path: try the cached CWT before running the passkey ceremony.
         // Server is authoritative — if the handshake succeeds, we skip the
         // WebAuthn ceremony entirely. If it fails for any reason (expired,
-        // revoked, network), we drop the cached token and fall through to the
-        // ceremony branch below. A token without a stored handle is not a session,
-        // and neither is another account's when `account` is asked for.
-        let cachedToken = KeychainManager.getAuthenticationToken()
-        let cachedHandle = KeychainManager.getArkavoHandle()
-        if Self.reusesCachedSession(token: cachedToken, handle: cachedHandle, account: account), let cachedHandle {
-            var ownedTransport: (webSocket: URLSessionWebSocketTask, session: URLSession)?
+        // revoked, network), the cached token is removed, only while it is still
+        // the one read here, and the ceremony below runs. A token without a stored
+        // handle is not a session, and neither is another account's when `account`
+        // is asked for; such a token is left, and the ceremony's own replaces it.
+        let cachedToken = credentialStore.authenticationToken()
+        let cachedHandle = credentialStore.sharedHandle()
+        if Self.reusesCachedSession(token: cachedToken, handle: cachedHandle, account: account),
+           let cachedToken, let cachedHandle
+        {
             do {
                 currentState = .connecting
-                let transport = try await openAndWaitForWebSocketConnection()
-                ownedTransport = transport
-                guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                    cleanUpOwnedTransport(webSocket: transport.webSocket, session: transport.session)
-                    throw CancellationError()
-                }
-                try await sendInitialMessages()
-                guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                    cleanUpOwnedTransport(webSocket: transport.webSocket, session: transport.session)
-                    throw CancellationError()
-                }
+                try await openSocket(cachedToken, isCurrent)
+                connectedToken = cachedToken
                 return cachedHandle
             } catch {
-                guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                    if let ownedTransport {
-                        cleanUpOwnedTransport(webSocket: ownedTransport.webSocket, session: ownedTransport.session)
-                    }
-                    throw CancellationError()
-                }
+                guard isCurrent() else { throw CancellationError() }
                 print("ArkavoClient: cached token rejected (\(error)); falling back to passkey ceremony")
-                credentialStore.deleteAuthenticationToken()
-                if let ownedTransport {
-                    cleanUpOwnedTransport(webSocket: ownedTransport.webSocket, session: ownedTransport.session)
-                }
+                credentialStore.deleteAuthenticationToken(ifStill: cachedToken)
                 tearDownConnection(error: ArkavoError.connectionFailed("Cached session handshake failed"))
             }
         } else if cachedToken != nil {
-            print("ArkavoClient: cached token does not fit this sign-in; dropping it")
-            credentialStore.deleteAuthenticationToken()
+            print("ArkavoClient: cached token does not fit this sign-in; the ceremony's token replaces it")
         }
 
-        guard connectGeneration == attemptGen && disconnectGeneration == gen else {
+        guard isCurrent() else {
             throw CancellationError()
         }
 
-        var ceremonyTransport: (webSocket: URLSessionWebSocketTask, session: URLSession)?
         do {
             // First authenticate
             currentState = .authenticating
             let reply = try await passkeyCeremony(account: account)
-            guard connectGeneration == attemptGen && disconnectGeneration == gen else {
+            guard isCurrent() else {
                 throw CancellationError()
             }
-            // The handle first: should the token's write fail, no token is left
-            // beside a stale handle, so the next connect runs the ceremony.
-            try KeychainManager.saveArkavoHandle(reply.handle)
-            try KeychainManager.saveAuthenticationToken(reply.token)
+            // The token, then the handle, so a failed write never leaves a token
+            // beside another sign-in's handle: should the token's write fail, the
+            // stored pair is as it was; should the handle's, the token this sign-in
+            // wrote is removed again, and the next connect runs the ceremony.
+            try credentialStore.saveAuthenticationToken(reply.token)
+            do {
+                try credentialStore.saveSharedHandle(reply.handle)
+            } catch {
+                credentialStore.deleteAuthenticationToken(ifStill: reply.token)
+                throw error
+            }
             // Within the 300 s the token can open a session. A failed open is
             // only no session: the sign-in goes on.
             await passkeySessions.open(token: reply.token, via: passkeySessionEndpoint)
-            guard connectGeneration == attemptGen && disconnectGeneration == gen else {
+            guard isCurrent() else {
                 throw CancellationError()
             }
 
-            // Then establish WebSocket connection
+            // Then establish WebSocket connection, presenting this sign-in's token:
+            // the stored one may have changed meanwhile.
             currentState = .connecting
-            let transport = try await openAndWaitForWebSocketConnection()
-            ceremonyTransport = transport
-            guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                cleanUpOwnedTransport(webSocket: transport.webSocket, session: transport.session)
-                throw CancellationError()
-            }
-            // swap keys
-            try await sendInitialMessages()
-            guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                cleanUpOwnedTransport(webSocket: transport.webSocket, session: transport.session)
-                throw CancellationError()
-            }
+            try await openSocket(reply.token, isCurrent)
+            connectedToken = reply.token
             return reply.handle
         } catch {
-            guard connectGeneration == attemptGen && disconnectGeneration == gen else {
-                if let ceremonyTransport {
-                    cleanUpOwnedTransport(webSocket: ceremonyTransport.webSocket, session: ceremonyTransport.session)
-                }
+            guard isCurrent() else {
                 throw CancellationError()
             }
             print("connect error: \(error)")
@@ -537,8 +553,21 @@ public final class ArkavoClient: NSObject {
         }
     }
 
-    private func openAndWaitForWebSocketConnection() async throws -> (webSocket: URLSessionWebSocketTask, session: URLSession) {
-        let transport = try setupWebSocketConnection()
+    /// Opens the socket presenting `token` and swaps keys (`openSocket`'s live implementation).
+    private func openSocketAndSwapKeys(presenting token: String, isCurrent: @MainActor () -> Bool) async throws {
+        let transport = try await openAndWaitForWebSocketConnection(token: token)
+        do {
+            guard isCurrent() else { throw CancellationError() }
+            try await sendInitialMessages()
+            guard isCurrent() else { throw CancellationError() }
+        } catch {
+            cleanUpOwnedTransport(webSocket: transport.webSocket, session: transport.session)
+            throw error
+        }
+    }
+
+    private func openAndWaitForWebSocketConnection(token: String) async throws -> (webSocket: URLSessionWebSocketTask, session: URLSession) {
+        let transport = try setupWebSocketConnection(token: token)
         do {
             try await waitForConnection(for: transport.webSocket, session: transport.session) { [weak self] in
                 transport.webSocket.resume()
@@ -643,18 +672,25 @@ public final class ArkavoClient: NSObject {
         failPendingWaiters(error)
     }
 
+    /// Closes the connection and signs this client out. The stored session token is removed only while
+    /// it belongs to the session this client holds: the token it connected with or a renewal of it (the
+    /// same account). Another account's session, which another Arkavo app in the shared keychain group
+    /// may have stored meanwhile, is kept; with no connection made in this process, nothing is removed.
     public func disconnect() async {
         connectGeneration &+= 1
         disconnectGeneration &+= 1
         tearDownConnection(error: ArkavoError.connectionFailed("Connection disconnected"))
-        credentialStore.deleteAuthenticationToken()
+        if let connectedToken {
+            credentialStore.deleteAuthenticationToken(ifSameAccountAs: connectedToken)
+        }
+        connectedToken = nil
     }
 
     /// Deletes the user's account from the server
     /// - Throws: ArkavoError if the deletion fails
     @available(*, deprecated, message: "Use deleteAccount(accountName:)")
     public func deleteAccount() async throws {
-        guard let token = KeychainManager.getAuthenticationToken() else {
+        guard let token = credentialStore.authenticationToken() else {
             throw ArkavoError.authenticationFailed("No authentication token")
         }
 
@@ -663,7 +699,7 @@ public final class ArkavoClient: NSObject {
         request.setValue(token, forHTTPHeaderField: "X-Auth-Token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let (data, response) = try await Self.http3Data(for: request)
+        let (data, response) = try await httpData(request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw ArkavoError.invalidResponse
@@ -677,8 +713,9 @@ public final class ArkavoClient: NSObject {
 
         print("Account deleted successfully on server")
 
-        // Disconnect and clear local auth state
+        // Disconnect and clear local auth state: the stored token only while it is the deleted account's.
         await disconnect()
+        credentialStore.deleteAuthenticationToken(ifSameAccountAs: token)
     }
 
     /// Deletes the Arkavo account `accountName` (App Store guideline 5.1.1(v)).
@@ -768,7 +805,11 @@ public final class ArkavoClient: NSObject {
     /// removals ignore theirs.
     ///
     /// The shared keychain items belong to every Arkavo app on the device, so
-    /// they go only when they are this account's: the session token when its
+    /// they go only when they are this account's, and only while they are still
+    /// what was read before the ceremony (the token by its account, so a renewal
+    /// of it goes too; the shared handle for the shared handle, DID, identity
+    /// pair and DID key): another Arkavo app in the shared keychain group may
+    /// have signed in meanwhile. The session token goes when its
     /// CWT `sub` is the fresh token's (or, when either `sub` is unreadable or
     /// there is no fresh token, under the handle condition); the shared handle,
     /// DID, local identity pair and DID key under the handle condition (the
@@ -786,14 +827,16 @@ public final class ArkavoClient: NSObject {
         storedHandle: String?
     ) {
         tearDownSession()
+        connectedToken = nil
 
+        // Only what was read before the ceremony: another Arkavo app may have signed in meanwhile.
         let handleIsThisAccount = storedHandle == nil || storedHandle == accountName
         if let storedToken,
            Self.storedToken(storedToken, belongsToAccountOf: outcome.freshToken, handleIsThisAccount: handleIsThisAccount)
         {
-            credentialStore.deleteAuthenticationToken()
+            credentialStore.deleteAuthenticationToken(ifSameAccountAs: storedToken)
         }
-        if handleIsThisAccount {
+        if handleIsThisAccount, credentialStore.sharedHandle() == storedHandle {
             credentialStore.deleteSharedHandleAndDID()
             credentialStore.deleteIdentityPair()
             do {
@@ -1567,18 +1610,13 @@ public final class ArkavoClient: NSObject {
         return AuthenticationReply(token: token, handle: handle)
     }
 
-    private func setupWebSocketConnection() throws -> (webSocket: URLSessionWebSocketTask, session: URLSession) {
+    /// The socket for a sign-in that adopted `token`, which it presents. The stored token is not read
+    /// here: another Arkavo app may have replaced it since.
+    private func setupWebSocketConnection(token: String) throws -> (webSocket: URLSessionWebSocketTask, session: URLSession) {
         print("Current state before WebSocket setup: \(currentState)")
         guard currentState == .connecting else {
             print("Invalid state for WebSocket setup: \(currentState)")
             throw ArkavoError.invalidState
-        }
-
-        print("ArkavoClient: Reading authentication token from Keychain (com.arkavo.webauthn/authentication_token)")
-        guard let token = KeychainManager.getAuthenticationToken() else {
-            print("ArkavoClient: No authentication token found in Keychain (treating as signed-out state)")
-            currentState = .error(ArkavoError.authenticationFailed("No authentication token"))
-            throw ArkavoError.authenticationFailed("No authentication token")
         }
 
         // Tear down any prior socket/session so delegates are never leaked.
@@ -2673,7 +2711,13 @@ public extension ArkavoClient {
             throw ArkavoError.authenticationFailed("No updated token received")
         }
 
-        // Save the updated token with tier attributes
+        // Save the updated token with tier attributes, only over this link's account's session (the token
+        // it sent, or a renewal of it): another account's, which another Arkavo app in the shared keychain
+        // group may have stored meanwhile, is kept, and the tier arrives with the account's next token.
+        guard let stored = KeychainManager.getAuthenticationToken(), isSameAccount(stored, token) else {
+            print("ArkavoClient.linkPatreonAccount: the stored session is no longer this account's; the updated token is not saved")
+            return
+        }
         try KeychainManager.saveAuthenticationToken(newToken)
     }
 }

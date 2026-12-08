@@ -116,6 +116,56 @@ final class ArkavoClientDeletionWipeTests: XCTestCase {
         XCTAssertNil(harness.store.handle)
     }
 
+    /// Another Arkavo app stores bob's token during the sheet: it is kept; the rest is still alice's.
+    func testATokenStoredDuringTheSheetIsKept() async throws {
+        harness.store.token = Self.aliceToken
+        harness.store.handle = "alice"
+        harness.client.authenticator = { [unowned self] _ in
+            harness.store.token = Self.otherToken
+            return AuthenticationReply(token: Self.aliceToken, handle: "alice")
+        }
+        harness.stubHTTP([Self.accepted])
+
+        _ = try await harness.client.deleteAccount(accountName: "alice")
+
+        XCTAssertEqual(harness.store.token, Self.otherToken)
+        XCTAssertEqual(harness.store.removals, ["sharedHandleAndDID", "identityPair", "didKey", "appleAccount"])
+    }
+
+    /// alice's session is renewed during the sheet: the renewal is the deleted account's and goes.
+    func testARenewalStoredDuringTheSheetIsRemoved() async throws {
+        harness.store.token = Self.aliceToken
+        harness.store.handle = "alice"
+        harness.client.authenticator = { [unowned self] _ in
+            harness.store.token = TestCWT.token(sub: DeletionHarness.account.uuidString.lowercased(), cti: [5])
+            return AuthenticationReply(token: Self.aliceToken, handle: "alice")
+        }
+        harness.stubHTTP([Self.accepted])
+
+        _ = try await harness.client.deleteAccount(accountName: "alice")
+
+        XCTAssertNil(harness.store.token)
+        XCTAssertEqual(harness.store.removals, Self.everything)
+    }
+
+    /// Another Arkavo app stores bob's handle during the sheet: it, the DID, identity pair and DID key are
+    /// kept; the token is still alice's and goes.
+    func testAHandleStoredDuringTheSheetIsKept() async throws {
+        harness.store.token = Self.aliceToken
+        harness.store.handle = "alice"
+        harness.client.authenticator = { [unowned self] _ in
+            harness.store.handle = "bob"
+            return AuthenticationReply(token: Self.aliceToken, handle: "alice")
+        }
+        harness.stubHTTP([Self.accepted])
+
+        _ = try await harness.client.deleteAccount(accountName: "alice")
+
+        XCTAssertEqual(harness.store.handle, "bob")
+        XCTAssertNil(harness.store.token)
+        XCTAssertEqual(harness.store.removals, ["token", "appleAccount"])
+    }
+
     /// The fresh token's subject is unreadable; the stored handle is "alice".
     func testUnreadableSubjectFallsBackToTheHandle() async throws {
         harness.store.token = Self.aliceToken

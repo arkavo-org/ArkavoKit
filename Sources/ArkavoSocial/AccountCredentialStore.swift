@@ -13,6 +13,10 @@ protocol AccountCredentialStore {
     /// The shared Arkavo handle saved by `connect`, if any.
     func sharedHandle() -> String?
     func deleteAuthenticationToken()
+    /// Saves the shared Arkavo session token.
+    func saveAuthenticationToken(_ token: String) throws
+    /// Saves the shared Arkavo handle.
+    func saveSharedHandle(_ handle: String) throws
     /// The shared handle and the shared DID.
     func deleteSharedHandleAndDID()
     /// The app-local handle and DID pair.
@@ -35,6 +39,8 @@ struct KeychainCredentialStore: AccountCredentialStore {
     func authenticationToken() -> String? { KeychainManager.getAuthenticationToken() }
     func sharedHandle() -> String? { KeychainManager.getArkavoHandle() }
     func deleteAuthenticationToken() { KeychainManager.deleteAuthenticationToken() }
+    func saveAuthenticationToken(_ token: String) throws { try KeychainManager.saveAuthenticationToken(token) }
+    func saveSharedHandle(_ handle: String) throws { try KeychainManager.saveArkavoHandle(handle) }
     func deleteSharedHandleAndDID() { KeychainManager.deleteArkavoCredentials() }
     func deleteIdentityPair() { KeychainManager.deleteIdentityPair() }
     func deleteDIDKey() throws { try KeychainManager.deleteDIDKey() }
@@ -71,5 +77,30 @@ struct KeychainCredentialStore: AccountCredentialStore {
         } catch {
             print("KeychainCredentialStore: unconfirmed registrations not saved: \(error)")
         }
+    }
+}
+
+extension AccountCredentialStore {
+    /// Deletes the stored session token only while it is still `token`, so a newer token another Arkavo app
+    /// wrote meanwhile is left alone. Read, compared and deleted with no suspension between, so no other task
+    /// in this process writes in between; the keychain has no compare-and-delete, so another process's write
+    /// between the read and the delete is still possible (the window is narrowed, not closed). Whether it
+    /// deleted.
+    @discardableResult
+    func deleteAuthenticationToken(ifStill token: String) -> Bool {
+        guard authenticationToken() == token else { return false }
+        deleteAuthenticationToken()
+        return true
+    }
+
+    /// Deletes the stored session token only while it is `token`'s account's (`ArkavoClient.isSameAccount`):
+    /// a renewed token of that account goes too, another account's stays. Read, compared and deleted with no
+    /// suspension between, as `deleteAuthenticationToken(ifStill:)`: atomic within this process only. Whether
+    /// it deleted.
+    @discardableResult
+    func deleteAuthenticationToken(ifSameAccountAs token: String) -> Bool {
+        guard let stored = authenticationToken(), ArkavoClient.isSameAccount(stored, token) else { return false }
+        deleteAuthenticationToken()
+        return true
     }
 }
