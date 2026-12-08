@@ -36,6 +36,23 @@ public enum ArkavoError: Error {
     /// exist. From `retryAfter`, `confirmRegistration()` finds out, as does a passkey sign-in with the
     /// new passkey. Before then the passkey is kept, since identity may still be creating its account.
     case registrationUnconfirmed(retryAfter: Date)
+    /// `connect` couldn't use the stored session because the server couldn't be reached or failed: no connection, no
+    /// answer in time, an answer other than a refusal of the session, or a connection that failed while it was being
+    /// set up. Only `connect`'s stored-session path throws it. The stored session is intact and no sign-in was
+    /// started, so a later `connect` tries it again. A session the server refuses (401 or 403) is removed instead,
+    /// and the passkey sign-in runs. Any other answer, a 503 or a 4xx given before the token is read included, keeps
+    /// the session, which the server may still refuse on a later attempt.
+    case serverUnreachable
+}
+
+/// The server answered a socket's opening handshake with `status` instead of switching protocols. `underlying` is the
+/// error URLSession reported for it, which callers outside the stored-session path still receive.
+struct WebSocketHandshakeAnswer: Error {
+    let status: Int
+    let underlying: any Error
+
+    /// A refusal of the session token presented.
+    var refusesSession: Bool { status == 401 || status == 403 }
 }
 
 /// Readable text for the errors a person can act on. The other cases keep the system's
@@ -344,7 +361,7 @@ public final class ArkavoClient: NSObject {
         case let .error(error):
             if let continuation = connectionContinuation {
                 connectionContinuation = nil
-                continuation.resume(throwing: error)
+                continuation.resume(throwing: Self.handshakeFailure(error, response: task.response))
             }
             // Also handle any pending message handlers
             failAllMessageHandlers(error)
@@ -419,9 +436,12 @@ public final class ArkavoClient: NSObject {
     /// Connected but with no stored handle to return, or when the stored token is
     /// no longer this client's account's, it likewise closes the live socket
     /// (pending message handlers fail) and signs in again. A stored token
-    /// the server refuses is removed, only while it is still the one presented, and
-    /// the ceremony runs. The socket always presents the token this sign-in
-    /// adopted, so the handle returned is the socket's account's.
+    /// the server refuses (401 or 403) is removed, only while it is still the one
+    /// presented, and the ceremony runs. When the stored session's connection fails
+    /// any other way (no connection, no answer in time, another answer, or a failure
+    /// while it is set up), the token is kept, no ceremony starts, and this throws
+    /// `ArkavoError.serverUnreachable`. The socket always presents the token this
+    /// sign-in adopted, so the handle returned is the socket's account's.
     ///
     /// - Parameter account: the account to sign in; `nil` lets the passkey choose.
     /// - Returns: the signed-in account's handle.
@@ -473,9 +493,10 @@ public final class ArkavoClient: NSObject {
 
         // Fast path: try the cached CWT before running the passkey ceremony.
         // Server is authoritative — if the handshake succeeds, we skip the
-        // WebAuthn ceremony entirely. If it fails for any reason (expired,
-        // revoked, network), the cached token is removed, only while it is still
-        // the one read here, and the ceremony below runs. A token without a stored
+        // WebAuthn ceremony entirely. If the server refuses the token (401 or 403),
+        // it is removed, only while it is still the one read here, and the ceremony
+        // below runs. Any other failure keeps the token and throws
+        // `serverUnreachable` without a ceremony. A token without a stored
         // handle is not a session, and neither is another account's when `account`
         // is asked for; such a token is left, and the ceremony's own replaces it.
         let cachedToken = credentialStore.authenticationToken()
@@ -490,7 +511,17 @@ public final class ArkavoClient: NSObject {
                 return cachedHandle
             } catch {
                 guard isCurrent() else { throw CancellationError() }
-                print("ArkavoClient: cached token rejected (\(ConsoleOutput.describe(error))); falling back to passkey ceremony")
+                if error is CancellationError {
+                    tearDownConnection(error: error)
+                    throw error
+                }
+                guard let answer = error as? WebSocketHandshakeAnswer, answer.refusesSession else {
+                    print("ArkavoClient: the stored session's handshake failed (\(Self.describeHandshakeFailure(error))); keeping it")
+                    tearDownConnection(error: ArkavoError.serverUnreachable)
+                    currentState = .error(ArkavoError.serverUnreachable)
+                    throw ArkavoError.serverUnreachable
+                }
+                print("ArkavoClient: the server refused the stored session (status \(answer.status)); falling back to passkey ceremony")
                 credentialStore.deleteAuthenticationToken(ifStill: cachedToken)
                 tearDownConnection(error: ArkavoError.connectionFailed("Cached session handshake failed"))
             }
@@ -537,6 +568,8 @@ public final class ArkavoClient: NSObject {
             guard isCurrent() else {
                 throw CancellationError()
             }
+            // Outside the stored-session path the caller gets the error URLSession reported, as before.
+            let error = (error as? WebSocketHandshakeAnswer)?.underlying ?? error
             print("connect error: \(ConsoleOutput.describe(error))")
             if let kcError = error as? KeychainManager.KeychainError {
                 switch kcError {
@@ -1663,12 +1696,26 @@ public final class ArkavoClient: NSObject {
             print("Initial ping failed: \(ConsoleOutput.describe(error))")
             if let continuation = connectionContinuation {
                 connectionContinuation = nil
-                continuation.resume(throwing: error)
+                continuation.resume(throwing: Self.handshakeFailure(error, response: task.response))
             }
             currentState = .error(error)
         } else {
             print("Initial ping successful")
         }
+    }
+
+    /// A pending handshake's failure: `error`, carrying the status when `response` is the server's HTTP answer other
+    /// than switching protocols. The first ping, the socket's completion and its first receive all fail when the
+    /// server answers the handshake, in any order, and each sees the answer.
+    nonisolated static func handshakeFailure(_ error: any Error, response: URLResponse?) -> any Error {
+        guard let answer = response as? HTTPURLResponse, answer.statusCode != 101 else { return error }
+        return WebSocketHandshakeAnswer(status: answer.statusCode, underlying: error)
+    }
+
+    /// A handshake failure for the console: the error's name or code, and the status when the server answered.
+    nonisolated static func describeHandshakeFailure(_ error: any Error) -> String {
+        guard let answer = error as? WebSocketHandshakeAnswer else { return ConsoleOutput.describe(error) }
+        return "\(ConsoleOutput.describe(answer.underlying)), status \(answer.status)"
     }
 
     private func receiveMessage() {
