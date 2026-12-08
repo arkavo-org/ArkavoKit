@@ -187,7 +187,7 @@ public final class OAuthCallbackServer: @unchecked Sendable {
                     semaphore.signal()
                 }
             case let .failed(error):
-                print("[OAuthCallbackServer] Listener failed: \(error)")
+                print("[OAuthCallbackServer] Listener failed: \(ConsoleOutput.describe(error))")
                 self.startupError = error
                 if !self.startupSignaled {
                     self.startupSignaled = true
@@ -273,7 +273,7 @@ public final class OAuthCallbackServer: @unchecked Sendable {
             guard let self = self else { return }
 
             if let error = error {
-                print("[OAuthCallbackServer] Receive error: \(error)")
+                print("[OAuthCallbackServer] Receive error: \(ConsoleOutput.describe(error))")
                 self.connectionBuffers.removeValue(forKey: connectionID)
                 connection.cancel()
                 return

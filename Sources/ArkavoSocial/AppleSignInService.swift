@@ -215,7 +215,7 @@ public class AppleSignInService: NSObject, ObservableObject {
                 break
             }
         } catch {
-            print("Failed to verify Apple credential state: \(error)")
+            print("Failed to verify Apple credential state: \(ConsoleOutput.describe(error))")
         }
     }
 }

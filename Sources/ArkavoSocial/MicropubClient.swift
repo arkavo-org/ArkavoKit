@@ -407,7 +407,7 @@ public class MicropubClient: ObservableObject {
 
                 return config
             } catch {
-                print("Config decoding error: \(error)")
+                print("Config decoding error: \(ConsoleOutput.describe(error))")
                 throw MicropubError.decodingError(error)
             }
         } else {

@@ -75,7 +75,7 @@ struct KeychainCredentialStore: AccountCredentialStore {
                                          account: Self.unconfirmedAccount, accessGroup: KeychainManager.sharedAccessGroup)
             }
         } catch {
-            print("KeychainCredentialStore: unconfirmed registrations not saved: \(error)")
+            print("KeychainCredentialStore: unconfirmed registrations not saved: \(ConsoleOutput.describe(error))")
         }
     }
 }

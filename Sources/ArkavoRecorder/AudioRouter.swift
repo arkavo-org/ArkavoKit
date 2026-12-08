@@ -65,7 +65,7 @@ public class AudioRouter: @unchecked Sendable {
             self?.processSample(sampleBuffer, from: sourceID, sourceToken: sourceToken)
         }
 
-        print("🎛️ AudioRouter: Added source [\(sourceID)] - \(source.sourceName)")
+        print("🎛️ AudioRouter: Added source [\(sourceID)]")
     }
 
     /// Remove an audio source from the router

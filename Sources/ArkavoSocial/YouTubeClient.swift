@@ -950,8 +950,7 @@ public actor YouTubeClient: ObservableObject {
 
         // Log the full response for debugging
         if httpResponse.statusCode != 200 {
-            let body = String(data: data, encoding: .utf8) ?? "no body"
-            print("[YouTubeClient] Transition to '\(status)' failed (HTTP \(httpResponse.statusCode)): \(body)")
+            print("[YouTubeClient] Transition to '\(status)' failed (HTTP \(httpResponse.statusCode)), bodyLen=\(data.count)")
         }
 
         // 412 means stream isn't active yet — caller should retry

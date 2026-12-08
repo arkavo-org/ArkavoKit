@@ -159,7 +159,7 @@ public final class MicrophoneAudioSource: NSObject, AudioSource, Sendable {
             }
         }
 
-        print("🎤 MicrophoneAudioSource [\(sourceID)] started: \(sourceName)")
+        print("🎤 MicrophoneAudioSource [\(sourceID)] started")
         #else
         throw RecorderError.microphoneUnavailable
         #endif

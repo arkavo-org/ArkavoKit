@@ -73,7 +73,7 @@ public final class AgentDiscoveryService: NSObject, ObservableObject {
     // MARK: - Private Methods
 
     private func handleServiceDiscovered(_ service: NetService) {
-        print("Discovered service: \(service.name)")
+        print("Discovered service")
 
         // Start resolving the service to get host/port
         resolvingServices.insert(service)
@@ -82,7 +82,7 @@ public final class AgentDiscoveryService: NSObject, ObservableObject {
     }
 
     private func handleServiceRemoved(_ service: NetService) {
-        print("Service removed: \(service.name)")
+        print("Service removed")
 
         // Remove from discovered agents
         if let agent = agentsByServiceName.removeValue(forKey: service.name) {
@@ -94,19 +94,19 @@ public final class AgentDiscoveryService: NSObject, ObservableObject {
         resolvingServices.remove(service)
 
         guard service.port > 0, service.port <= Int(UInt16.max) else {
-            print("Service \(service.name) has invalid port: \(service.port)")
+            print("Service has invalid port: \(service.port)")
             return
         }
 
         guard let addresses = service.addresses, !addresses.isEmpty else {
-            print("Service \(service.name) has no addresses")
+            print("Service has no addresses")
             return
         }
 
         // Prefer IPv4 addresses, falling back to properly bracketed IPv6
         guard let selected = Self.selectPreferredHost(from: addresses),
               let wsURL = Self.formatWebSocketURL(host: selected.host, isIPv6: selected.isIPv6, port: service.port) else {
-            print("Failed to parse address for service \(service.name)")
+            print("Failed to parse address for a service")
             return
         }
 
@@ -268,7 +268,7 @@ extension AgentDiscoveryService: @preconcurrency NetServiceBrowserDelegate {
     public func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
         let errorCode = errorDict[NetService.errorCode] ?? -1
         let errorMessage = "Discovery failed with error code: \(errorCode)"
-        print(errorMessage)
+        print("Discovery failed with error code: \(errorCode)")
         lastError = errorMessage
         isDiscovering = false
     }
@@ -288,6 +288,6 @@ extension AgentDiscoveryService: @preconcurrency NetServiceDelegate {
 
     public func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         resolvingServices.remove(sender)
-        print("Failed to resolve service \(sender.name): \(errorDict)")
+        print("Failed to resolve a service: \(errorDict)")
     }
 }

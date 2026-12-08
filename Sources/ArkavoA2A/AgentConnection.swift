@@ -337,7 +337,7 @@ public actor AgentConnection: AgentWebSocketTransportDelegate {
             return
         }
 
-        print("[AgentConnection] Transport disconnected: \(error?.localizedDescription ?? "unknown")")
+        print("[AgentConnection] Transport disconnected: \(ConsoleOutput.describe(error))")
         await updateStatus(.disconnected)
 
         // Notify delegate

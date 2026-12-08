@@ -481,7 +481,7 @@ extension SensorBridge: @preconcurrency CLLocationManagerDelegate {
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        print("[SensorBridge] Location error: \(error.localizedDescription)")
+        print("[SensorBridge] Location error: \(ConsoleOutput.describe(error))")
 
         #if os(iOS) || os(watchOS)
             if let clError = error as? CLError, clError.code == .headingFailure {

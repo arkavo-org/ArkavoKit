@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import ArkavoSocial
 
 /// Delegate for connection state changes
 public protocol AgentWebSocketTransportDelegate: AnyObject, Sendable {
@@ -308,7 +309,7 @@ public actor AgentWebSocketTransport {
         }
 
         print("[AgentWebSocketTransport] Sending request: method=\(request.method), id=\(request.id)")
-        print("[AgentWebSocketTransport] JSON payload: \(jsonString)")
+        print("[AgentWebSocketTransport] JSON payload: \(data.count) bytes")
 
         let timeout = timeoutMs
 
@@ -317,10 +318,10 @@ public actor AgentWebSocketTransport {
             let response = try await withTimeout(ms: timeout) {
                 try await self.sendAndAwaitResponse(requestId: rpcId, jsonString: jsonString)
             }
-            print("[AgentWebSocketTransport] Received response for request \(request.id): \(response)")
+            print("[AgentWebSocketTransport] Received response for request \(request.id)")
             return response
         } catch {
-            print("[AgentWebSocketTransport] ERROR: Request failed: \(error)")
+            print("[AgentWebSocketTransport] ERROR: Request failed: \(ConsoleOutput.describe(error))")
             throw error
         }
     }
@@ -394,7 +395,7 @@ public actor AgentWebSocketTransport {
                     await handleMessage(message)
                 } catch {
                     // Connection closed or error
-                    print("[AgentWebSocketTransport] ❌ Receive error: \(error)")
+                    print("[AgentWebSocketTransport] ❌ Receive error: \(ConsoleOutput.describe(error))")
                     await handleError(error, for: task)
                     break
                 }
@@ -439,8 +440,8 @@ public actor AgentWebSocketTransport {
                 print("[AgentWebSocketTransport] WARNING: No pending request for \(response.id)")
             }
         } catch {
-            print("[AgentWebSocketTransport] ERROR: Failed to decode message: \(error)")
-            print("[AgentWebSocketTransport] Message text: \(text.prefix(200))...")
+            print("[AgentWebSocketTransport] ERROR: Failed to decode message: \(ConsoleOutput.describe(error))")
+            print("[AgentWebSocketTransport] Message text: \(text.utf8.count) bytes")
         }
     }
 
@@ -522,7 +523,7 @@ public actor AgentWebSocketTransport {
 
                 } catch {
                     missedPongs += 1
-                    print("[AgentWebSocketTransport] ⚠️ Heartbeat ping failed (missed: \(missedPongs)): \(error)")
+                    print("[AgentWebSocketTransport] ⚠️ Heartbeat ping failed (missed: \(missedPongs)): \(ConsoleOutput.describe(error))")
 
                     if missedPongs >= missedPongThreshold {
                         print("[AgentWebSocketTransport] ❌ Connection stale, triggering disconnect")

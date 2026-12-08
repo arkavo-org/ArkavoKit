@@ -3,6 +3,7 @@ import Network
 import os
 @preconcurrency import AVFoundation
 import CoreMedia
+import ArkavoMedia
 
 /// RTMP subscriber for receiving live streams
 ///
@@ -265,7 +266,7 @@ public actor RTMPSubscriber {
         // Start receiving frames
         startReceiveLoop()
 
-        print("✅ Playing stream: \(streamName)")
+        print("✅ Playing stream")
     }
 
     /// Disconnect from server
@@ -331,12 +332,12 @@ public actor RTMPSubscriber {
             finishConnect(.success(()))
         case let .failed(error):
             let errorMsg = "\(error)"
-            print("❌ Connection failed: \(errorMsg)")
+            print("❌ Connection failed: \(ConsoleOutput.describe(error))")
             guard connectContinuation != nil else { return }
             state = .error(errorMsg)
             finishConnect(.failure(RTMPSubscriberError.connectionFailed(errorMsg)))
         case let .waiting(error):
-            print("⏳ Connection waiting: \(error)")
+            print("⏳ Connection waiting: \(ConsoleOutput.describe(error))")
         case .cancelled:
             print("🚫 Connection cancelled")
             guard connectContinuation != nil else { return }
@@ -538,7 +539,7 @@ public actor RTMPSubscriber {
     }
 
     private func sendPlayCommand(streamName: String) async throws {
-        print("📡 Sending play command for: \(streamName)")
+        print("📡 Sending play command")
 
         let controlTimeout = Duration.seconds(max(10, connectTimeout))
 
@@ -650,7 +651,7 @@ public actor RTMPSubscriber {
                     break
                 } catch {
                     if !Task.isCancelled {
-                        print("❌ Receive error: \(error)")
+                        print("❌ Receive error: \(ConsoleOutput.describe(error))")
                         await self.handleReceiveLoopFailure(error)
                     }
                     break
@@ -1144,7 +1145,7 @@ public actor RTMPSubscriber {
                         }
 
                         if let error {
-                            print("❌ [RTMPSub] Connection receive error: \(error.localizedDescription)")
+                            print("❌ [RTMPSub] Connection receive error: \(ConsoleOutput.describe(error))")
                             continuation.resume(throwing: RTMPSubscriberError.connectionFailed(error.localizedDescription))
                             return
                         }
