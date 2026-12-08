@@ -1225,4 +1225,169 @@ final class RegistrationRecoveryTests: XCTestCase {
         XCTAssertEqual(store.unconfirmed, before)
         XCTAssertEqual(attempt.finalAfter, clock.now.addingTimeInterval(ArkavoClient.registrationCommitWindow))
     }
+
+    // MARK: - 0.35.2: a registration's record from before its request is sent
+
+    /// Runs `body` when the registration's `POST /register` reaches the transport, before it is answered.
+    func onRegisterSent(_ body: @escaping @MainActor () -> Void) {
+        let perform = http.perform
+        client.httpData = { request in
+            if request.httpMethod == "POST", request.url?.path == "/register" { body() }
+            return try await perform(request)
+        }
+    }
+
+    /// Another client, on a keychain holding only `records`.
+    func otherClient(on records: [UnconfirmedRegistration]) -> (ArkavoClient, FakeCredentialStore) {
+        let other = makeTestClient()
+        let otherStore = FakeCredentialStore()
+        otherStore.unconfirmed = records
+        other.credentialStore = otherStore
+        other.credentialReporter = reporter
+        other.appIdentifier = Self.thisApp
+        other.passkeySessions = PasskeySessions(store: InMemorySessionStore(), keys: SoftwareSessionKeys(), now: clock.read)
+        other.assertionProvider = client.assertionProvider
+        return (other, otherStore)
+    }
+
+    /// The keychain's records as they were when the registration's request was sent.
+    func recordsAtSend() async throws -> [UnconfirmedRegistration] {
+        scriptFinish(Self.registered, then: [Self.openRefused])
+        var atSend: [UnconfirmedRegistration] = []
+        onRegisterSent { [unowned self] in atSend = store.unconfirmed }
+        _ = try await register()
+        return atSend
+    }
+
+    func testARegistrationsRecordIsWrittenBeforeItsRequestIsSent() async throws {
+        let sentAt = clock.now
+        scriptFinish(Self.registered, then: [Self.openRefused])
+        var atSend: [UnconfirmedRegistration] = []
+        var offeredAtSend: Result<PendingRegistration?, Error>?
+        var heldAtSend: UnconfirmedRegistration?
+        onRegisterSent { [unowned self] in
+            atSend = store.unconfirmed
+            offeredAtSend = Result { try client.pendingRegistration() }
+            heldAtSend = client.unconfirmedRegistration(ScriptedRegistrations.credentialID(1))
+        }
+
+        _ = try await register()
+
+        XCTAssertEqual(atSend, [UnconfirmedRegistration(
+            credentialID: ScriptedRegistrations.credentialID(1), notBefore: sentAt.addingTimeInterval(ArkavoClient.maxRecordHold),
+            created: false, handle: "alice", startedAt: sentAt, app: Self.thisApp
+        )])
+        // Not offered while this client waits on it; the passkey is still kept meanwhile.
+        XCTAssertNil(try XCTUnwrap(offeredAtSend).get())
+        XCTAssertNotNil(heldAtSend)
+        // Created: the answer settles it.
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+        XCTAssertTrue(client.unconfirmedInMemory.isEmpty)
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// The record from before the send, on its own: another client keeps the passkey through its window,
+    /// offers the registration, and reports the passkey once the window is over.
+    func testTheRecordFromBeforeTheSendKeepsThePasskeyThroughItsWindow() async throws {
+        let sentAt = clock.now
+        let (other, otherStore) = otherClient(on: try await recordsAtSend())
+        let end = sentAt.addingTimeInterval(ArkavoClient.maxRecordHold)
+
+        let pending = try XCTUnwrap(try other.pendingRegistration())
+        XCTAssertEqual(pending.handle, "alice")
+        XCTAssertEqual(pending.isThisApp, true)
+        XCTAssertEqual(pending.finalAfter, end)
+
+        clock.now = sentAt.addingTimeInterval(60)
+        script([Self.signInOptions, Self.unknownPasskey])
+        other.httpData = http.perform
+        await expectUnconfirmed(retryAfter: end) { try await other.passkeyCeremony(account: nil) }
+        XCTAssertTrue(reporter.unknown.isEmpty)
+
+        clock.now = end
+        script([Self.signInOptions, Self.unknownPasskey])
+        other.httpData = http.perform
+        do {
+            _ = try await other.passkeyCeremony(account: nil)
+            XCTFail("expected unknownPasskey")
+        } catch ArkavoError.unknownPasskey {
+            // expected
+        }
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(otherStore.unconfirmed.isEmpty)
+    }
+
+    func testACheckThatFindsTheAccountForgetsTheRecordFromBeforeTheSend() async throws {
+        let (other, otherStore) = otherClient(on: try await recordsAtSend())
+        let pending = try XCTUnwrap(try other.pendingRegistration())
+        script(Self.recovered)
+        other.httpData = http.perform
+
+        let result = try await other.checkRegistration(pending)
+
+        guard case let .confirmed(registration) = result else { return XCTFail("expected confirmed: \(result)") }
+        XCTAssertEqual(registration.account, Self.account)
+        XCTAssertTrue(otherStore.unconfirmed.isEmpty)
+        XCTAssertTrue(reporter.unknown.isEmpty)
+    }
+
+    /// A ticket refusal forgets the record and reports the passkey; a 401 `Account exists…` keeps both,
+    /// the record's window then running from the answer.
+    func testEachAnswerSettlesTheRecordFromBeforeTheSend() async throws {
+        script([Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, .status(403, #"{"error":"ticket_expired"}"#),
+                Self.attestChallenge, Self.attestAccepted, Self.registrationOptions, Self.registered, Self.openRefused])
+        _ = try await register()
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+        XCTAssertTrue(store.unconfirmed.isEmpty)
+        XCTAssertTrue(client.unconfirmedInMemory.isEmpty)
+
+        clock.now = clock.now.addingTimeInterval(1000)
+        let sentAt = clock.now
+        scriptFinish(.status(401, ArkavoClient.accountExistsText))
+        do {
+            _ = try await register()
+            XCTFail("expected a failure")
+        } catch ArkavoError.authenticationFailed {
+            // expected
+        }
+        XCTAssertEqual(store.unconfirmed, [UnconfirmedRegistration(
+            credentialID: ScriptedRegistrations.credentialID(1), notBefore: sentAt.addingTimeInterval(ArkavoClient.registrationCommitWindow),
+            created: false, handle: "alice", startedAt: sentAt, app: Self.thisApp
+        )])
+        XCTAssertEqual(reported, [ScriptedRegistrations.credentialID(1)])
+    }
+
+    /// While a registration waits on its answer, another one left unconfirmed is still the one offered.
+    func testARegistrationInFlightDoesNotHideAnotherPendingOne() async throws {
+        store.unconfirmed = [UnconfirmedRegistration(
+            credentialID: Data([0x77]), notBefore: clock.now.addingTimeInterval(60), created: false,
+            handle: "bob", startedAt: clock.now.addingTimeInterval(-30), app: Self.thisApp
+        )]
+        scriptFinish(Self.registered, then: [Self.openRefused])
+        var offeredAtSend: Result<PendingRegistration?, Error>?
+        onRegisterSent { [unowned self] in offeredAtSend = Result { try client.pendingRegistration() } }
+
+        _ = try await register()
+
+        XCTAssertEqual(try XCTUnwrap(offeredAtSend).get()?.handle, "bob")
+        XCTAssertEqual(try pending()?.handle, "bob")
+    }
+
+    /// A keychain that can't keep the record doesn't stop the registration; this client holds it meanwhile.
+    func testARegistrationIsSentWhenItsRecordCantBeKept() async throws {
+        for unreadable in [false, true] {
+            store.unconfirmedSavesFail = !unreadable
+            store.unconfirmedUnreadable = unreadable
+            scriptFinish(Self.registered, then: [Self.openRefused])
+            var heldAtSend: UnconfirmedRegistration?
+            onRegisterSent { [unowned self] in heldAtSend = client.unconfirmedRegistration(ScriptedRegistrations.credentialID(1)) }
+
+            let registration = try await register()
+
+            XCTAssertEqual(registration.account, Self.account, "unreadable \(unreadable)")
+            XCTAssertNotNil(heldAtSend, "unreadable \(unreadable)")
+            XCTAssertTrue(store.unconfirmed.isEmpty, "unreadable \(unreadable)")
+            XCTAssertTrue(client.unconfirmedInMemory.isEmpty, "unreadable \(unreadable)")
+        }
+    }
 }

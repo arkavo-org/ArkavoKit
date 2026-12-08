@@ -198,6 +198,10 @@ public final class ArkavoClient: NSObject {
     /// a keychain that fails to save or read them never ends a passkey's window early.
     var unconfirmedInMemory: [UnconfirmedRegistration] = []
 
+    /// The passkeys whose `POST /register` this client is waiting on. Their records exist from before the
+    /// request is sent; `pendingRegistration()` and `confirmRegistration()` don't offer them meanwhile.
+    var registrationsInFlight: Set<Data> = []
+
     /// This app's bundle identifier, written into the registrations it leaves unconfirmed so it can tell
     /// its own from another Arkavo app's (`PendingRegistration.isThisApp`).
     var appIdentifier: String? = Bundle.main.bundleIdentifier
@@ -2101,11 +2105,12 @@ public final class ArkavoClient: NSObject {
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
 
         // From here the account may exist: only identity's own refusals before any
-        // write say it doesn't (#109).
-        let answer: (data: Data, response: URLResponse)
+        // write say it doesn't (#109). Its record is written before the request is sent.
         let sentAt = passkeySessions.now()
+        rememberRegistrationSent(credential.credentialID, handle: handle, sentAt: sentAt)
+        let answer: (data: Data, response: URLResponse)
         do {
-            answer = try await httpData(request)
+            answer = try await sendRegistration(request, credentialID: credential.credentialID)
         } catch {
             // No answer: the request may have reached identity.
             return try await settleRegistration(.unknown(created: false), credential: credential, handle: handle,
@@ -2135,6 +2140,7 @@ public final class ArkavoClient: NSObject {
         let endedAt = passkeySessions.now()
         switch finish {
         case let .created(token):
+            forgetUnconfirmed(credential.credentialID)
             return .registered(token: token, at: endedAt)
         case .ticketRefused:
             // The App Attest ticket backing this registration lives in the
@@ -2142,11 +2148,16 @@ public final class ArkavoClient: NSObject {
             // register-attest 403, which is a lifetime cap) means the ticket
             // expired between attest and finish — the caller re-attests and
             // retries the ceremony once. This passkey has no account.
+            forgetUnconfirmed(credential.credentialID)
             await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credential.credentialID)
             throw RegistrationTicketExpired()
         case let .refused(reportsPasskey):
             if reportsPasskey {
+                forgetUnconfirmed(credential.credentialID)
                 await credentialReporter.reportUnknown(relyingPartyID: relyingPartyID, credentialID: credential.credentialID)
+            } else {
+                // The passkey is kept, and so is its record: its window runs from this answer.
+                rememberRegistrationAnswered(credential.credentialID, handle: handle, sentAt: sentAt, endedAt: endedAt)
             }
             throw failure
         case let .unknown(created):
