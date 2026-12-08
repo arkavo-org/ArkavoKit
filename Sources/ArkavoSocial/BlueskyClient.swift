@@ -56,12 +56,12 @@ public actor BlueskyClient: ObservableObject {
         error = nil
         defer { isLoading = false }
         do {
-            let response = try await createSession(
+            _ = try await createSession(
                 identifier: identifier,
                 password: password,
                 expectedGeneration: generation,
             )
-            print("Logged in as: \(response.handle)")
+            print("Logged in")
         } catch {
             if currentSessionGeneration() == generation {
                 self.error = BlueskyError(error: "Failed to login", message: error.localizedDescription)
@@ -186,7 +186,7 @@ public actor BlueskyClient: ObservableObject {
             print("Fetched \(timeline.feed.count) posts")
             return timeline
         } catch {
-            print("error \(error)")
+            print("error \(ConsoleOutput.describe(error))")
             self.error = BlueskyError(error: "Failed to fetch timeline", message: error.localizedDescription)
             return nil
         }
@@ -222,10 +222,10 @@ public actor BlueskyClient: ObservableObject {
                 method: "GET",
                 queryItems: [URLQueryItem(name: "actor", value: actor)],
             )
-            print("Fetched profile for: \(profile.handle)")
+            print("Fetched profile")
             return profile
         } catch {
-            print("error \(error)")
+            print("error \(ConsoleOutput.describe(error))")
             self.error = BlueskyError(error: "Failed to fetch profile", message: error.localizedDescription)
             return nil
         }
@@ -278,18 +278,18 @@ public actor BlueskyClient: ObservableObject {
                 resolvedReply = await resolveReplyRef(for: replyTo)
             }
             let request = try CreatePostRequest(did: did, text: text, replyTo: replyTo, reply: resolvedReply)
-            let response: CreatePostResponse = try await authenticatedRequest(
+            let _: CreatePostResponse = try await authenticatedRequest(
                 endpoint: "com.atproto.repo.createRecord",
                 method: "POST",
                 body: request,
             )
-            print("Created post with URI: \(response.uri)")
+            print("Created post")
 
             // Wait half a second then refresh timeline
             try await Task.sleep(for: .milliseconds(500))
             let _ = await getTimeline()
         } catch {
-            print("error \(error)")
+            print("error \(ConsoleOutput.describe(error))")
             self.error = BlueskyError(error: "Failed to create post", message: error.localizedDescription)
         }
     }
@@ -328,7 +328,7 @@ public actor BlueskyClient: ObservableObject {
                 method: "POST",
                 body: payload,
             )
-            print("Deleted post: \(uri)")
+            print("Deleted post")
         } catch {
             self.error = BlueskyError(error: "Failed to delete post", message: error.localizedDescription)
         }
@@ -380,7 +380,7 @@ public actor BlueskyClient: ObservableObject {
                 body: payload,
             )
             likeURIsByPostURI[uri] = response.uri
-            print("Liked post: \(uri)")
+            print("Liked post")
         } catch {
             self.error = BlueskyError(error: "Failed to like post", message: error.localizedDescription)
         }
@@ -442,7 +442,7 @@ public actor BlueskyClient: ObservableObject {
                 likeURIsByPostURI.removeValue(forKey: uri)
             }
             likeURIsByPostURI = likeURIsByPostURI.filter { $0.value != targetLikeURI }
-            print("Unliked post: \(uri)")
+            print("Unliked post")
         } catch {
             self.error = BlueskyError(error: "Failed to unlike post", message: error.localizedDescription)
         }

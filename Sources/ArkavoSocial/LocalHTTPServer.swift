@@ -135,7 +135,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
                     semaphore.signal()
                 }
             case .failed(let error):
-                print("🌐 HTTP server failed: \(error.localizedDescription)")
+                print("🌐 HTTP server failed: \(ConsoleOutput.describe(error))")
                 self.startupError = error
                 if !self.startupSignaled {
                     self.startupSignaled = true
@@ -234,7 +234,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             guard let self = self else { return }
 
             if let error = error {
-                print("🌐 Receive error: \(error.localizedDescription)")
+                print("🌐 Receive error: \(ConsoleOutput.describe(error))")
                 self.connectionBuffers.removeValue(forKey: connectionID)
                 connection.cancel()
                 return
@@ -334,7 +334,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             return
         }
 
-        print("🌐 HTTP \(request.method) \(request.path)")
+        print("🌐 HTTP \(request.method)")
 
         // Only support GET and HEAD
         guard request.method == "GET" || request.method == "HEAD" else {
@@ -349,11 +349,11 @@ public final class LocalHTTPServer: @unchecked Sendable {
             fileURL = url
             filename = relativePath
         case .forbidden:
-            print("🌐 HTTP 403 Forbidden: \(request.path)")
+            print("🌐 HTTP 403 Forbidden")
             sendResponse(to: connection, status: 403, statusText: "Forbidden", body: nil)
             return
         case .notFound:
-            print("🌐 HTTP 404 Not Found: \(request.path)")
+            print("🌐 HTTP 404 Not Found")
             sendResponse(to: connection, status: 404, statusText: "Not Found", body: nil)
             return
         }
@@ -362,7 +362,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
               let fileSizeNumber = attributes[.size] as? NSNumber
         else {
-            print("🌐 HTTP 404 Not Found: \(filename)")
+            print("🌐 HTTP 404 Not Found")
             sendResponse(to: connection, status: 404, statusText: "Not Found", body: nil)
             return
         }
@@ -417,7 +417,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
                 actualTotalLength = actualLength < requestedLength ? (rangeStart + actualLength) : fullLength
             }
 
-            print("🌐 HTTP 206 \(filename) bytes=\(rangeStart)-\(actualRangeEnd)/\(actualTotalLength)")
+            print("🌐 HTTP 206 bytes=\(rangeStart)-\(actualRangeEnd)/\(actualTotalLength)")
 
             sendResponse(
                 to: connection,
@@ -447,7 +447,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             }
 
             // Full file response
-            print("🌐 HTTP 200 \(filename) (\(contentLength) bytes)")
+            print("🌐 HTTP 200 (\(contentLength) bytes)")
 
             sendResponse(
                 to: connection,
@@ -480,7 +480,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
             }
             return buffer
         } catch {
-            print("🌐 Read slice error: \(error.localizedDescription)")
+            print("🌐 Read slice error: \(ConsoleOutput.describe(error))")
             return nil
         }
     }
@@ -576,7 +576,7 @@ public final class LocalHTTPServer: @unchecked Sendable {
 
         connection.send(content: responseData, completion: .contentProcessed { error in
             if let error = error {
-                print("🌐 Send error: \(error.localizedDescription)")
+                print("🌐 Send error: \(ConsoleOutput.describe(error))")
             }
             connection.cancel()
         })

@@ -580,7 +580,7 @@ public struct FLVMuxer: Sendable {
         // Add custom fields (e.g., ntdf_header for NanoTDF encryption)
         if let customFields {
             for (key, value) in customFields {
-                print("📤 [FLVMuxer] Adding custom field: \(key) = \(value.prefix(50))...")
+                print("📤 [FLVMuxer] Adding custom field: \(key) (\(value.count) characters)")
                 addStringProperty(name: key, value: value)
             }
         }

@@ -71,13 +71,13 @@ public final class AgentStreamHandler: ObservableObject, AgentNotificationHandle
             throw error
         }
 
-        print("[AgentStreamHandler] Got subscription response: \(response)")
+        print("[AgentStreamHandler] Got subscription response")
 
         guard case .success(_, let result) = response else {
             await connection.removeNotificationHandler(self)
             isStreaming = false
             if case .error(_, let code, let message) = response {
-                print("[AgentStreamHandler] ERROR: Subscription failed: \(code) - \(message)")
+                print("[AgentStreamHandler] ERROR: Subscription failed: \(code)")
                 throw AgentError.jsonRpcError(code: code, message: message)
             }
             print("[AgentStreamHandler] ERROR: Invalid subscription response")
@@ -215,9 +215,9 @@ public final class AgentStreamHandler: ObservableObject, AgentNotificationHandle
         ackTask?.cancel()
         ackTask = nil
 
-        // Extract end reason if present
-        if let reason = delta["reason"] as? String {
-            print("[AgentStreamHandler] Stream ended: \(reason)")
+        // Whether the peer gave an end reason; its text stays out of the console.
+        if delta["reason"] is String {
+            print("[AgentStreamHandler] Stream ended (reason provided)")
         } else {
             print("[AgentStreamHandler] Stream ended (no reason provided)")
         }

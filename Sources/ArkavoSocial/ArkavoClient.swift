@@ -490,7 +490,7 @@ public final class ArkavoClient: NSObject {
                 return cachedHandle
             } catch {
                 guard isCurrent() else { throw CancellationError() }
-                print("ArkavoClient: cached token rejected (\(error)); falling back to passkey ceremony")
+                print("ArkavoClient: cached token rejected (\(ConsoleOutput.describe(error))); falling back to passkey ceremony")
                 credentialStore.deleteAuthenticationToken(ifStill: cachedToken)
                 tearDownConnection(error: ArkavoError.connectionFailed("Cached session handshake failed"))
             }
@@ -537,7 +537,7 @@ public final class ArkavoClient: NSObject {
             guard isCurrent() else {
                 throw CancellationError()
             }
-            print("connect error: \(error)")
+            print("connect error: \(ConsoleOutput.describe(error))")
             if let kcError = error as? KeychainManager.KeychainError {
                 switch kcError {
                 case .itemNotFound:
@@ -707,7 +707,7 @@ public final class ArkavoClient: NSObject {
 
         if !(200...299).contains(httpResponse.statusCode) {
             let errorMessage = String(data: data, encoding: .utf8) ?? "Unknown error"
-            print("Delete account failed with status \(httpResponse.statusCode): \(errorMessage)")
+            print("Delete account failed with status \(httpResponse.statusCode), bodyLen=\(data.count)")
             throw ArkavoError.authenticationFailed("Failed to delete account: \(errorMessage)")
         }
 
@@ -843,7 +843,7 @@ public final class ArkavoClient: NSObject {
                 try credentialStore.deleteDIDKey()
             } catch {
                 // A KeychainError carries an OSStatus, no secret.
-                print("ArkavoClient.deleteAccount: could not remove the DID key: \(error)")
+                print("ArkavoClient.deleteAccount: could not remove the DID key: \(ConsoleOutput.describe(error))")
             }
         }
         credentialStore.deleteAppleAccount()
@@ -1072,7 +1072,6 @@ public final class ArkavoClient: NSObject {
         print("Sending WebSocket message:")
         print("Message type: 0x\(String(format: "%02X", data.first ?? 0))")
         print("Message length: \(data.count)")
-        print("Raw data (hex): \(data.prefix(20).map { String(format: "%02X", $0) }.joined(separator: " "))")
         try await webSocket.send(.data(data))
     }
 
@@ -1209,7 +1208,7 @@ public final class ArkavoClient: NSObject {
             print("Salt length: \(salt?.count ?? 0)")
             print("Shared secret established: \(sharedSecret != nil)")
         } catch {
-            print("Error handling public key response: \(error)")
+            print("Error handling public key response: \(ConsoleOutput.describe(error))")
             if disconnectGeneration == gen {
                 currentState = .error(error)
             }
@@ -1230,7 +1229,7 @@ public final class ArkavoClient: NSObject {
             try handleKASKeyResponse(data: kasKeyData)
             print("Successfully processed KAS key response")
         } catch {
-            print("Error handling KAS key response: \(error)")
+            print("Error handling KAS key response: \(ConsoleOutput.describe(error))")
             if disconnectGeneration == gen {
                 currentState = .error(error)
             }
@@ -1420,7 +1419,7 @@ public final class ArkavoClient: NSObject {
             }
             print("KAS public key validation successful")
         } catch {
-            print("Error validating KAS public key: \(error)")
+            print("Error validating KAS public key: \(ConsoleOutput.describe(error))")
             throw error
         }
     }
@@ -1661,7 +1660,7 @@ public final class ArkavoClient: NSObject {
     func handleInitialPingResult(_ error: Error?, from task: URLSessionWebSocketTask) {
         guard task === webSocket else { return }
         if let error {
-            print("Initial ping failed: \(error)")
+            print("Initial ping failed: \(ConsoleOutput.describe(error))")
             if let continuation = connectionContinuation {
                 connectionContinuation = nil
                 continuation.resume(throwing: error)
@@ -1702,13 +1701,13 @@ public final class ArkavoClient: NSObject {
             case let .data(data):
                 await handleIncomingMessage(data)
             case let .string(string):
-                print("Received string message: \(string)")
+                print("Received string message: \(string.utf8.count) bytes")
             @unknown default:
-                print("Received unknown message type \(message)")
+                print("Received unknown message type")
             }
 
         case let .failure(error):
-            print("WebSocket receive error: \(error)")
+            print("WebSocket receive error: \(ConsoleOutput.describe(error))")
             currentState = .error(error)
             delegate?.clientDidReceiveError(self, error: error)
 
@@ -1732,7 +1731,6 @@ public final class ArkavoClient: NSObject {
         print("Received data message:")
         print("Length: \(data.count) bytes")
         print("Message type: 0x\(String(format: "%02X", messageType))")
-        print("Raw data (hex): \(data.prefix(20).map { String(format: "%02X", $0) }.joined(separator: " "))")
 
         // Validate message size for type 0x06
         if messageType == 0x06 {
@@ -1850,7 +1848,7 @@ public final class ArkavoClient: NSObject {
         case 404:
             throw ArkavoError.profileNotFound("Profile not found for ID: \(publicID.base58String)")
         default:
-            print("statusCode: \(httpResponse.statusCode) response: \(String(decoding: data, as: UTF8.self))")
+            print("statusCode: \(httpResponse.statusCode) bodyLen=\(data.count)")
             throw ArkavoError.invalidResponse
         }
     }
@@ -1939,7 +1937,7 @@ public final class ArkavoClient: NSObject {
         // ahead of the preflight, spends no App Attest key on a name it would refuse (#65).
         guard Self.isValidUsername(handle) else { throw ArkavoError.invalidUsername }
         guard !Self.isReservedUsername(handle) else { throw ArkavoError.usernameUnavailable }
-        print("Initiating user registration with handle: \(handle)")
+        print("Initiating user registration")
 
         // Admission control: the server refuses registration without a
         // ticket issued against a verified App Attest attestation.
@@ -1987,7 +1985,7 @@ public final class ArkavoClient: NSObject {
         }
 
         print("Registration request prepared: \(userIDData.count) bytes userID, \(challengeData.count) bytes challenge")
-        print("Creating credential registration request for handle: \(handle)")
+        print("Creating credential registration request")
 
         let credentialRequest = Self.passkeyRegistrationRequest(
             provider: provider,
@@ -2010,9 +2008,9 @@ public final class ArkavoClient: NSObject {
     /// -25300) and rewrites it with recovery guidance a user can act on;
     /// every other error passes through unchanged.
     private static func mapDuplicatePasskeyError(_ error: Error, relyingPartyID: String) -> Error {
-        print("performRegistration threw error: \(error)")
+        print("performRegistration threw error: \(ConsoleOutput.describe(error))")
         let nsError = error as NSError
-        print("Error details: domain=\(nsError.domain) code=\(nsError.code) description=\(error.localizedDescription)")
+        print("Error details: domain=\(nsError.domain) code=\(nsError.code)")
 
         guard nsError.code == -25300 else {
             return error
@@ -2066,7 +2064,7 @@ public final class ArkavoClient: NSObject {
             throw ArkavoError.invalidResponse
         }
         if let error = Self.registrationOptionsError(status: httpResponse.statusCode, body: data) {
-            print("fetchRegistrationOptions \(httpResponse.statusCode): \(String(decoding: data, as: UTF8.self))")
+            print("fetchRegistrationOptions \(httpResponse.statusCode): bodyLen=\(data.count)")
             throw error
         }
 
@@ -2259,7 +2257,7 @@ public final class ArkavoClient: NSObject {
         do {
             try credentialStore.saveDeviceAttestKeyID(result.keyID)
         } catch {
-            print("Failed to persist device attest key_id (registration continues): \(error)")
+            print("Failed to persist device attest key_id (registration continues): \(ConsoleOutput.describe(error))")
         }
     }
 
@@ -2506,14 +2504,13 @@ public final class ArkavoClient: NSObject {
         print("ArkavoClient.fetchAppleNonce: status=\(http.statusCode) bodyLen=\(data.count)")
         guard (200 ... 299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
-            print("ArkavoClient.fetchAppleNonce: server error body=\(body.prefix(500))")
+            print("ArkavoClient.fetchAppleNonce: server error bodyLen=\(data.count)")
             throw AppleLinkError.serverError(http.statusCode, body)
         }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let nonce = json["nonce"] as? String
         else {
-            let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
-            print("ArkavoClient.fetchAppleNonce: invalid response body=\(body.prefix(500))")
+            print("ArkavoClient.fetchAppleNonce: invalid response bodyLen=\(data.count)")
             throw AppleLinkError.invalidResponse
         }
         return nonce
@@ -2563,7 +2560,7 @@ public final class ArkavoClient: NSObject {
         do {
             (data, response) = try await httpData(request)
         } catch {
-            print("ArkavoClient.linkAppleIdentity: network error \(error)")
+            print("ArkavoClient.linkAppleIdentity: network error \(ConsoleOutput.describe(error))")
             throw AppleLinkError.networkError(error)
         }
 
@@ -2573,7 +2570,7 @@ public final class ArkavoClient: NSObject {
         }
 
         let body = String(data: data, encoding: .utf8) ?? "<non-utf8>"
-        print("ArkavoClient.linkAppleIdentity: status=\(http.statusCode) bodyLen=\(data.count) body=\(body.prefix(500))")
+        print("ArkavoClient.linkAppleIdentity: status=\(http.statusCode) bodyLen=\(data.count)")
 
         switch http.statusCode {
         case 200 ... 299:
@@ -2783,7 +2780,7 @@ private final class WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, @u
     {
         Task {
             if let error {
-                print("WebSocket did complete with error: \(error)")
+                print("WebSocket did complete with error: \(ConsoleOutput.describe(error))")
                 await stateHandler.handleState(.error(error), from: task)
             } else {
                 print("WebSocket did complete normally")
@@ -3067,8 +3064,7 @@ private class WebAuthnRegistrationDelegate: NSObject, ASAuthorizationControllerD
         let nsError = error as NSError
         print("❌ Error domain: '\(nsError.domain)'")
         print("❌ Error code: \(nsError.code)")
-        print("❌ Error description: '\(error.localizedDescription)'")
-        print("❌ Error userInfo: \(nsError.userInfo)")
+        print("❌ Error description: '\(ConsoleOutput.describe(error))'")
 
         // The error will be caught and handled in registerUser, so just pass it through
         continuation.resume(throwing: error)
@@ -3103,7 +3099,7 @@ private class WebAuthnAuthenticationDelegate: NSObject, ASAuthorizationControlle
 
     func authorizationController(controller _: ASAuthorizationController, didCompleteWithError error: Error) {
         print("\n=== WebAuthn Authentication Error ===")
-        print("Error: \(error)")
+        print("Error: \(ConsoleOutput.describe(error))")
         if let authError = error as? ASAuthorizationError {
             print("ASAuthorization Error Code: \(authError.code.rawValue)")
             print("Error Domain: \(authError.errorCode)")

@@ -83,7 +83,7 @@ public final class ARKitCaptureManager: NSObject {
 
         print("🚀 [ARKitCapture] Starting mode: \(mode)")
         #if canImport(UIKit)
-        print("📱 [ARKitCapture] Device: \(UIDevice.current.name)")
+        print("📱 [ARKitCapture] Device: \(UIDevice.current.model)")
         print("📱 [ARKitCapture] Model: \(UIDevice.current.model)")
         print("📱 [ARKitCapture] System: \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
         if #available(iOS 13.0, *) {

@@ -57,7 +57,7 @@ public final class RemoteCameraAudioSource: AudioSource, @unchecked Sendable {
         )
         self.state = OSAllocatedUnfairLock(uncheckedState: SharedState(format: defaultFormat))
 
-        print("📡 RemoteCameraAudioSource [\(sourceID)] initialized: \(sourceName)")
+        print("📡 RemoteCameraAudioSource [\(sourceID)] initialized")
     }
 
     // MARK: - AudioSource Protocol Methods

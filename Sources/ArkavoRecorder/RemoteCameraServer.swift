@@ -156,7 +156,7 @@ public final class RemoteCameraServer: NSObject, @unchecked Sendable {
 
             self.netService?.stop()
 
-            print("🔊 [Bonjour] Publishing service '\(name)' on port \(port)")
+            print("🔊 [Bonjour] Publishing service on port \(port)")
             print("   Type: \(Self.serviceType)")
             print("   Domain: local.")
             print("   Options: includesPeerToPeer (no listenForConnections - we have our own NWListener)")
@@ -374,7 +374,6 @@ public final class RemoteCameraServer: NSObject, @unchecked Sendable {
 extension RemoteCameraServer: NetServiceDelegate {
     public func netServiceDidPublish(_ sender: NetService) {
         print("✅ [Bonjour] Service published successfully!")
-        print("   Name: \(sender.name)")
         print("   Type: \(sender.type)")
         print("   Domain: \(sender.domain)")
         print("   Port: \(sender.port)")
@@ -386,7 +385,6 @@ extension RemoteCameraServer: NetServiceDelegate {
 
     public func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
         print("❌ [Bonjour] Publish failed!")
-        print("   Service: \(sender.name)")
         print("   Error: \(errorDict)")
         if let domain = errorDict["NSNetServicesErrorDomain"],
            let code = errorDict["NSNetServicesErrorCode"] {

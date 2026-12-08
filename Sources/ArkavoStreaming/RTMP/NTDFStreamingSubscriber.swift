@@ -3,6 +3,7 @@ import CoreMedia
 import CryptoKit
 import Foundation
 import OpenTDFKit
+import ArkavoMedia
 
 /// Error types for NTDF streaming subscriber operations
 public enum NTDFSubscriberError: Error, LocalizedError {
@@ -220,7 +221,7 @@ public actor NTDFStreamingSubscriber {
                 do {
                     try await decryptor?.addAlternateFromHeader(headerBytes)
                 } catch {
-                    print("🔐 [NTDFSub] ⚠️ Failed to add rotated key: \(error)")
+                    print("🔐 [NTDFSub] ⚠️ Failed to add rotated key: \(ConsoleOutput.describe(error))")
                 }
             }
             return
@@ -272,7 +273,7 @@ public actor NTDFStreamingSubscriber {
         } catch {
             guard generation == connectionGeneration else { return }
             decryptorInitTask = nil
-            print("❌ Failed to create decryptor: \(error)")
+            print("❌ Failed to create decryptor: \(ConsoleOutput.describe(error))")
             state = .error("Decryptor initialization failed: \(error.localizedDescription)")
             await onStateChange?(state)
         }
@@ -367,7 +368,7 @@ public actor NTDFStreamingSubscriber {
                     videoFormatDescription = try videoConfig?.createFormatDescription()
                     print("🎬 [NTDFSub] Video config: \(videoConfig?.naluLengthSize ?? 0)-byte NAL length")
                 } catch {
-                    print("🎬 [NTDFSub] ❌ Failed to parse video sequence header: \(error)")
+                    print("🎬 [NTDFSub] ❌ Failed to parse video sequence header: \(ConsoleOutput.describe(error))")
                 }
                 return
             }
@@ -461,7 +462,7 @@ public actor NTDFStreamingSubscriber {
                     audioFormatDescription = try audioConfig?.createFormatDescription()
                     print("🔊 [NTDFSub] Audio config: \(audioConfig?.sampleRate ?? 0)Hz, \(audioConfig?.channelCount ?? 0)ch")
                 } catch {
-                    print("🔊 [NTDFSub] ❌ Failed to parse audio sequence header: \(error)")
+                    print("🔊 [NTDFSub] ❌ Failed to parse audio sequence header: \(ConsoleOutput.describe(error))")
                 }
                 return
             }
@@ -768,10 +769,10 @@ actor StreamingCollectionDecryptor {
             )
             print("🔐 [NTDFSub] ✅ KAS rewrap complete, decryptor ready (cached keys: \(entries.count))")
         } catch let error as KASRewrapError {
-            print("❌ KAS rewrap failed: \(error.description)")
+            print("❌ KAS rewrap failed: \(ConsoleOutput.describe(error))")
             throw NTDFSubscriberError.decryptionFailed("KAS rewrap failed: \(error.description)")
         } catch {
-            print("❌ KAS rewrap failed: \(error)")
+            print("❌ KAS rewrap failed: \(ConsoleOutput.describe(error))")
             throw NTDFSubscriberError.decryptionFailed("KAS rewrap failed: \(error.localizedDescription)")
         }
     }

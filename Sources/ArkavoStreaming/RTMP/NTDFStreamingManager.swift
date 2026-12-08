@@ -186,7 +186,7 @@ public actor NTDFStreamingManager {
             throw NTDFStreamingError.notInitialized
         }
 
-        print("📡 Connecting to RTMP: \(rtmpURL)/\(streamKey)")
+        print("📡 Connecting to RTMP host \(URL(string: rtmpURL)?.host ?? "unknown")")
 
         // Store stream parameters for metadata updates on key rotation
         self.streamWidth = width

@@ -615,7 +615,7 @@ public actor RTMPPublisher {
                 // Give server a moment to process shutdown commands
                 try await Task.sleep(nanoseconds: 100_000_000)  // 100ms
             } catch {
-                print("⚠️ Error during graceful shutdown: \(error)")
+                print("⚠️ Error during graceful shutdown: \(ConsoleOutput.describe(error))")
                 // Continue with disconnect anyway
             }
         }
@@ -749,7 +749,7 @@ public actor RTMPPublisher {
         guard connectContinuation != nil else { return }
 
         let error = RTMPError.connectionTimedOut(seconds: connectTimeout, lastError: lastWaitingError)
-        print("❌ Connection to \(host):\(port) timed out after \(Int(connectTimeout))s (last error: \(lastWaitingError.map { "\($0)" } ?? "none"))")
+        print("❌ Connection to \(host):\(port) timed out after \(Int(connectTimeout))s (last error: \(ConsoleOutput.describe(lastWaitingError)))")
         state = .error(error.localizedDescription)
 
         // Cancel the socket so NWConnection stops retrying. The resulting
@@ -780,7 +780,7 @@ public actor RTMPPublisher {
             // "\(error)" gives e.g. "POSIXErrorCode(rawValue: 61): Connection refused";
             // NWError is not LocalizedError, so localizedDescription is generic.
             let errorMsg = "\(error)"
-            print("❌ Connection failed: \(errorMsg)")
+            print("❌ Connection failed: \(ConsoleOutput.describe(error))")
             // As before, a failure after connect has settled is only logged;
             // the publish methods surface it via their own connection checks.
             guard connectContinuation != nil else { return }
@@ -789,7 +789,7 @@ public actor RTMPPublisher {
         case .waiting(let error):
             // NWConnection stays here and retries on ECONNREFUSED / no route.
             // Remember the error so the connect timeout can report it.
-            print("⏳ Connection waiting: \(error)")
+            print("⏳ Connection waiting: \(ConsoleOutput.describe(error))")
             lastWaitingError = error
         case .cancelled:
             print("🚫 Connection cancelled")
@@ -966,7 +966,7 @@ public actor RTMPPublisher {
                 let (cmdName, cmdTxnId) = parseAMFCommandHeader(messageData)
                 if cmdName == "_error" {
                     let errorReason = parseAMFError(messageData) ?? "Connection rejected by server"
-                    print("❌ RTMP connect rejected: \(errorReason)")
+                    print("❌ RTMP connect rejected by the server")
                     throw RTMPError.connectionFailed(errorReason)
                 }
                 if cmdName == "_result", cmdTxnId == 1.0 {
@@ -1085,7 +1085,7 @@ public actor RTMPPublisher {
 
         // Send publish command to start streaming (transaction ID 5)
         transactionId += 1  // = 5
-        print("📤 Preparing to send publish command with streamKey=\(streamKey) streamId=\(streamId) txnId=\(transactionId)")
+        print("📤 Preparing to send publish command with streamId=\(streamId) txnId=\(transactionId)")
         let publishCommand = AMF0.createPublishCommand(
             streamName: streamKey,
             publishingName: "live",
@@ -1544,7 +1544,7 @@ public actor RTMPPublisher {
             return
         }
         state = .error("Send failed: \(error.localizedDescription)")
-        print("❌ RTMP send error: \(error)")
+        print("❌ RTMP send error: \(ConsoleOutput.describe(error))")
     }
 
     /// Receive RTMP message and return (messageType, payload, totalBytes)
@@ -1644,7 +1644,7 @@ public actor RTMPPublisher {
                     break
                 } catch {
                     if !Task.isCancelled {
-                        print("⚠️ [BG] Server message handler error: \(error.localizedDescription)")
+                        print("⚠️ [BG] Server message handler error: \(ConsoleOutput.describe(error))")
                     }
                     break
                 }
@@ -2036,7 +2036,7 @@ public actor RTMPPublisher {
                     }
 
                     if let error = error {
-                        print("❌ Receive error: \(error.localizedDescription)")
+                        print("❌ Receive error: \(ConsoleOutput.describe(error))")
                         continuation.resume(throwing: RTMPError.connectionFailed(error.localizedDescription))
                         return
                     }

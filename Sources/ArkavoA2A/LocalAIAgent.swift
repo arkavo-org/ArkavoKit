@@ -141,7 +141,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
         // Generate response using Foundation Models
         let response = try await generateResponse(for: content, session: sessionSnapshot)
 
-        print("[LocalAIAgent] Generated response: \(response)")
+        print("[LocalAIAgent] Generated response: \(response.count) characters")
 
         // Re-verify session still exists after suspension so closed sessions are never resurrected
         guard inProcessSessions[sessionId] != nil else {
@@ -464,7 +464,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
                 print("[LocalAIAgent] Listener ready on port \(port)")
             }
         case let .failed(error):
-            print("[LocalAIAgent] Listener failed: \(error)")
+            print("[LocalAIAgent] Listener failed: \(ConsoleOutput.describe(error))")
             lastError = error.localizedDescription
             isPublishing = false
         case .cancelled:
@@ -522,7 +522,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
             }
             print("[LocalAIAgent] Connection ready: \(connectionId)")
         case let .failed(error):
-            print("[LocalAIAgent] Connection failed: \(connectionId), error: \(error)")
+            print("[LocalAIAgent] Connection failed: \(connectionId), error: \(ConsoleOutput.describe(error))")
             connections.removeValue(forKey: connectionId)
             connectionMetadata.removeValue(forKey: connectionId)
             partialMessages.removeValue(forKey: connectionId)
@@ -597,7 +597,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
                 guard let self else { return }
 
                 if let error {
-                    print("[LocalAIAgent] Receive error: \(error)")
+                    print("[LocalAIAgent] Receive error: \(ConsoleOutput.describe(error))")
                     self.cleanupConnection(connectionId, connection: connection)
                     return
                 }
@@ -677,7 +677,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
 
             try await sendResponse(response, rpcId: request.rpcId, to: connection)
         } catch {
-            print("[LocalAIAgent] Error handling message: \(error)")
+            print("[LocalAIAgent] Error handling message: \(ConsoleOutput.describe(error))")
 
             let effectiveRpcId = requestRpcId ?? .string(UUID().uuidString)
             let errorResponse = AgentResponse.error(
@@ -768,9 +768,10 @@ public final class LocalAIAgent: NSObject, ObservableObject {
     }
 
     private func handleTaskOffer(_ request: AgentRequest) async throws -> AgentResponse {
-        let taskOffer = try decodeParams(TaskOffer.self, from: request.params)
+        // Decoded so a malformed offer is refused as before.
+        _ = try decodeParams(TaskOffer.self, from: request.params)
 
-        print("[LocalAIAgent] Received task offer: \(taskOffer.intent)")
+        print("[LocalAIAgent] Received task offer")
 
         throw LocalAIAgentError.orchestratorRequired
     }
@@ -894,7 +895,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
 
     /// Generate a response for the user's message
     private func generateResponse(for message: String, session: InProcessChatSession) async throws -> String {
-        print("[LocalAIAgent] generateResponse called with message: '\(message)'")
+        print("[LocalAIAgent] generateResponse called with a message of \(message.count) characters")
 
         // Try to use Foundation Models if available
         if appleIntelligenceClient.isAvailable {
@@ -911,7 +912,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
             )
             let result = try await appleIntelligenceClient.executeToolCall(toolCall)
             if result.success, let text = result.result?.value as? [String: Any], let response = text["text"] as? String {
-                print("[LocalAIAgent] Foundation Models returned: \(response)")
+                print("[LocalAIAgent] Foundation Models returned \(response.count) characters")
                 return response
             }
             print("[LocalAIAgent] Foundation Models failed or returned no text, using fallback")
@@ -921,7 +922,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
 
         // Fallback: Simple echo with context awareness
         let fallbackResponse = generateFallbackResponse(for: message, session: session)
-        print("[LocalAIAgent] Fallback response: \(fallbackResponse)")
+        print("[LocalAIAgent] Fallback response: \(fallbackResponse.count) characters")
         return fallbackResponse
     }
 
@@ -949,7 +950,7 @@ public final class LocalAIAgent: NSObject, ObservableObject {
             throw LocalAIAgentError.invalidArguments("Missing 'text' parameter")
         }
 
-        print("[LocalAIAgent] Performing sentiment analysis on: \(text.prefix(50))...")
+        print("[LocalAIAgent] Performing sentiment analysis on \(text.count) characters")
 
         // Use NL sentiment analysis if available on iOS
         #if os(iOS) || os(macOS)

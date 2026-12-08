@@ -281,11 +281,11 @@ public final class AgentChatSessionManager: ObservableObject, AgentNotificationH
             params: paramsForCall
         )
 
-        print("[AgentChatSessionManager] Received response: \(response)")
+        print("[AgentChatSessionManager] Received response")
 
         guard case .success = response else {
             if case .error(_, let code, let message) = response {
-                print("[AgentChatSessionManager] ERROR: RPC error \(code): \(message)")
+                print("[AgentChatSessionManager] ERROR: RPC error \(code)")
                 throw AgentError.jsonRpcError(code: code, message: message)
             }
             print("[AgentChatSessionManager] ERROR: Unexpected response format")
@@ -358,7 +358,7 @@ public final class AgentChatSessionManager: ObservableObject, AgentNotificationH
             if !hasSubscribedSessions(for: agentId) {
                 await connection.removeNotificationHandler(self)
             }
-            print("[AgentChatSessionManager] ERROR: Failed to subscribe: \(code) - \(message)")
+            print("[AgentChatSessionManager] ERROR: Failed to subscribe: \(code)")
             throw AgentError.jsonRpcError(code: code, message: message)
         }
     }
@@ -384,7 +384,7 @@ public final class AgentChatSessionManager: ObservableObject, AgentNotificationH
                 messageDeltas[delta.sessionId, default: []].append(delta)
             }
         } catch {
-            print("[AgentChatSessionManager] Failed to decode chat_stream notification: \(error)")
+            print("[AgentChatSessionManager] Failed to decode chat_stream notification: \(ConsoleOutput.describe(error))")
         }
     }
 
@@ -461,7 +461,7 @@ public final class AgentChatSessionManager: ObservableObject, AgentNotificationH
                 try await resubscribeToStream(sessionId: sessionId, callback: callback)
                 print("[AgentChatSessionManager] Session recovered: \(sessionId)")
             } catch {
-                print("[AgentChatSessionManager] Failed to recover session \(sessionId): \(error)")
+                print("[AgentChatSessionManager] Failed to recover session \(sessionId): \(ConsoleOutput.describe(error))")
             }
         }
 
@@ -470,7 +470,7 @@ public final class AgentChatSessionManager: ObservableObject, AgentNotificationH
     }
 
     private func handleConnectionDisconnect(agentId: String, error: Error?) async {
-        print("[AgentChatSessionManager] Connection lost for agent: \(agentId), error: \(error?.localizedDescription ?? "none")")
+        print("[AgentChatSessionManager] Connection lost for agent: \(agentId), error: \(ConsoleOutput.describe(error))")
 
         // Clear subscription IDs since they're no longer valid
         if let sessionIds = agentSessionMap[agentId] {

@@ -471,14 +471,14 @@ public actor VideoEncoder {
         // says more than "empty", so it wins
         guard appendedMedia else {
             try? FileManager.default.removeItem(at: outputURL)
-            print("❌ Recording is empty, removed: \(outputURL.path)")
+            print("❌ Recording is empty, removed")
             throw failure ?? RecorderError.noMediaWritten
         }
         if let failure {
             throw failure
         }
 
-        print("✅ Recording finished successfully at: \(outputURL.path)")
+        print("✅ Recording finished successfully")
         return outputURL
     }
 
@@ -1028,7 +1028,7 @@ public actor VideoEncoder {
                 case .failure(let error):
                     let message = error.localizedDescription
                     streamConnectionErrors[outcome.id] = message
-                    print("❌ [\(outcome.id)] RTMP connect failed: \(message)")
+                    print("❌ [\(outcome.id)] RTMP connect failed: \(ConsoleOutput.describe(error))")
                 }
             }
         }
@@ -1104,7 +1104,7 @@ public actor VideoEncoder {
                     } catch is CancellationError {
                         break
                     } catch {
-                        print("❌ [\(destId)] Video send error: \(error.localizedDescription)")
+                        print("❌ [\(destId)] Video send error: \(ConsoleOutput.describe(error))")
                     }
                 }
             }
@@ -1139,7 +1139,7 @@ public actor VideoEncoder {
                     } catch is CancellationError {
                         break
                     } catch {
-                        print("❌ [\(destId)] Audio send error: \(error.localizedDescription)")
+                        print("❌ [\(destId)] Audio send error: \(ConsoleOutput.describe(error))")
                     }
                 }
             }
@@ -1561,7 +1561,7 @@ public actor VideoEncoder {
                 } catch is CancellationError {
                     break
                 } catch {
-                    print("❌ Failed to send encrypted video frame: \(error)")
+                    print("❌ Failed to send encrypted video frame: \(ConsoleOutput.describe(error))")
                 }
             }
         }
@@ -1588,7 +1588,7 @@ public actor VideoEncoder {
                 } catch is CancellationError {
                     break
                 } catch {
-                    print("❌ Failed to send encrypted audio frame: \(error)")
+                    print("❌ Failed to send encrypted audio frame: \(ConsoleOutput.describe(error))")
                 }
             }
         }
