@@ -142,6 +142,11 @@ final class ConsoleOutputTests: XCTestCase {
 
     struct Rejection: Error { let message: String }
 
+    enum CaptionedError: Error, CustomStringConvertible {
+        case first, second
+        var description: String { "secret caption" }
+    }
+
     func testAnErrorIsDescribedByItsTypeAndCodeOnly() {
         let describers: [(String, (any Error) -> String, ((any Error)?) -> String)] = [
             ("ArkavoSocial", ArkavoSocial.ConsoleOutput.describe, ArkavoSocial.ConsoleOutput.describe),
@@ -158,7 +163,9 @@ final class ConsoleOutputTests: XCTestCase {
             XCTAssertEqual(describe(URLError(.notConnectedToInternet)), "NSURLErrorDomain -1009", copy)
             XCTAssertEqual(describe(NWError.posix(.ECONNREFUSED)), "NWError.posix(61)", copy)
             XCTAssertFalse(describe(Rejection(message: "secret")).contains("secret"), copy)
-            XCTAssertTrue(describe(ServerError.plain).contains("ServerError"), copy)
+            XCTAssertEqual(describe(ServerError.plain), "ServerError.plain", copy)
+            XCTAssertEqual(describe(CaptionedError.second), "CaptionedError 1", copy)
+            XCTAssertEqual(describe(RTMPPublisher.RTMPError.notConnected), "RTMPError.notConnected", copy)
             XCTAssertEqual(describeOptional(nil), "none", copy)
             XCTAssertEqual(describeOptional(ServerError.refused("x")), "ServerError.refused", copy)
         }
