@@ -13,7 +13,10 @@ import Foundation
 /// - a creator selling time-limited access: `https://arkavo.net/attr/purchase/value/<account UUID>`, the creator's
 ///   account UUID again, which the platform grants to buyers for as long as their access lasts (opentdf-platform#78).
 ///   The creator opens their own sold content by a platform rule, so a recording never carries both the creator and
-///   the purchase value.
+///   the purchase value;
+/// - a catalog for every signed-in Arkavo viewer: `https://arkavo.net/attr/official/value/<account UUID>`, the owner's
+///   account UUID again. The platform grants publishing under it only when the value is the publisher's own account id
+///   and its policy lists that account.
 ///
 /// Never more than one, since the platform ANDs across attribute definitions. That attribute must be in every entry's recording
 /// policy (`CatalogPublicationCheck`). Wrapping and unwrapping the envelope are the caller's, with OpenTDFKit.
@@ -25,6 +28,7 @@ public enum CatalogEnvelope {
     public static let campaignAttributePrefix = "https://patreon.arkavo.com/attr/campaign/value/"
     public static let creatorAttributePrefix = "https://arkavo.net/attr/creator/value/"
     public static let purchaseAttributePrefix = "https://arkavo.net/attr/purchase/value/"
+    public static let officialAttributePrefix = "https://arkavo.net/attr/official/value/"
 
     /// The attribute of a creator with a Patreon campaign. `isEnvelopeAttribute` requires a numeric id.
     public static func campaignAttribute(campaignID: String) -> String {
@@ -43,10 +47,17 @@ public enum CatalogEnvelope {
         purchaseAttributePrefix + subject
     }
 
+    /// The attribute of a catalog for every signed-in Arkavo viewer. `subject` is the publisher's own bare lowercase
+    /// account UUID, as for `creatorAttribute(subject:)`; `isEnvelopeAttribute` refuses anything else, and the platform
+    /// grants publishing under it only to an account its policy lists.
+    public static func officialAttribute(subject: String) -> String {
+        officialAttributePrefix + subject
+    }
+
     /// Whether `attribute` may be an envelope's for the catalog of `owner`, as the platform grants them: a campaign value
-    /// with a numeric id (the platform's Patreon source grants only `^[0-9]+$`), or the creator or purchase value of
-    /// `owner`, byte for byte, when `owner` is a bare lowercase account UUID. A value the platform never grants would lock
-    /// everyone out.
+    /// with a numeric id (the platform's Patreon source grants only `^[0-9]+$`), or the creator, purchase or official value
+    /// of `owner`, byte for byte, when `owner` is a bare lowercase account UUID. A value the platform never grants would
+    /// lock everyone out.
     public static func isEnvelopeAttribute(_ attribute: String, owner: String) -> Bool {
         let bytes = Array(attribute.utf8)
         let campaign = Array(campaignAttributePrefix.utf8)
@@ -56,6 +67,7 @@ public enum CatalogEnvelope {
         }
         guard isAccountUUID(owner) else { return false }
         return bytes == Array(creatorAttribute(subject: owner).utf8) || bytes == Array(purchaseAttribute(subject: owner).utf8)
+            || bytes == Array(officialAttribute(subject: owner).utf8)
     }
 
     /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` in lowercase hex, as identity writes an account id.
