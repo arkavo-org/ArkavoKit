@@ -134,6 +134,24 @@ final class ArkavoSocialPublicAPITests: XCTestCase {
         }
     }
 
+    /// An app reads how the session came about, and builds the value itself to fake the client in its tests.
+    @MainActor
+    func testConnectSessionIsPublicAndFakeable() {
+        // Compile-time shape check only; the closure is never executed.
+        let _: (ArkavoClient) async throws -> ConnectedSession = { (c: ArkavoClient) async throws -> ConnectedSession in
+            try await c.connectSession(account: nil)
+        }
+        let fake = ConnectedSession(handle: "alice", origin: .renewal)
+        XCTAssertEqual(fake.handle, "alice")
+        for origin in [ConnectedSession.Origin.stored, .renewal, .passkeyCeremony] {
+            let mintedHere: Bool = switch origin {
+            case .stored: false
+            case .renewal, .passkeyCeremony: true
+            }
+            XCTAssertEqual(mintedHere, origin != .stored)
+        }
+    }
+
     /// arkavo-ios's `OwnerKASVaultUnlocking` seam: seal at setup, unlock, and tell cancelled from unsupported.
     @MainActor
     func testTheOwnerKASVaultIsPublic() throws {
