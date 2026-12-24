@@ -16,6 +16,13 @@ enum TestCWT {
         return wrap(claims: claims)
     }
 
+    /// claims map: {1: "identity.arkavo.net", 2: sub, 4: exp, 7: cti}, with `exp` in seconds since 1970.
+    static func token(sub: String, cti: [UInt8], exp: UInt32) -> String {
+        let seconds: [UInt8] = [0x1A, UInt8(exp >> 24), UInt8(exp >> 16 & 0xFF), UInt8(exp >> 8 & 0xFF), UInt8(exp & 0xFF)]
+        let claims: [UInt8] = [0xA4, 0x01] + tstr("identity.arkavo.net") + [0x02] + tstr(sub) + [0x04] + seconds + [0x07] + bstr(cti)
+        return wrap(claims: claims)
+    }
+
     /// A claims map with an issuer and no `sub`.
     static func tokenWithoutSub() -> String {
         wrap(claims: [0xA1, 0x01] + tstr("identity.arkavo.net"))
