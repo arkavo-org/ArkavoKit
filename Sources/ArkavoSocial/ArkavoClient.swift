@@ -99,6 +99,35 @@ public enum ArkavoClientState: Equatable, Sendable {
     }
 }
 
+/// What `ArkavoClient.connectSession(account:)` signed in on: the account's handle, and how the session it
+/// connected on came about. An app that treats a passkey sign-in differently from a session it already held,
+/// or from a token renewed without the passkey, reads `origin`.
+public struct ConnectedSession: Sendable, Equatable {
+    /// How the session a connect returned on came about.
+    public enum Origin: Sendable, Equatable {
+        /// The session already on this device, as it was: the live socket, or the stored token presented
+        /// unchanged. No token was minted.
+        case stored
+        /// The stored token was renewed through this app's passkey session and the renewal presented, with
+        /// no passkey sheet: the token was expiring, or the server answered it with a 401. The renewal is
+        /// what the socket presents, whether or not it could be stored.
+        case renewal
+        /// The passkey ceremony ran in this connect, and the token identity gave for it was stored and
+        /// presented.
+        case passkeyCeremony
+    }
+
+    /// The signed-in account's handle, as `connect(account:)` returns it.
+    public let handle: String
+    /// How that session came about.
+    public let origin: Origin
+
+    public init(handle: String, origin: Origin) {
+        self.handle = handle
+        self.origin = origin
+    }
+}
+
 /// Protocol for handling ArkavoClient events
 @MainActor
 public protocol ArkavoClientDelegate: AnyObject {
@@ -488,6 +517,22 @@ public final class ArkavoClient: NSObject {
     @discardableResult
     @MainActor
     public func connect(account: UUID? = nil) async throws -> String {
+        try await connectSession(account: account).handle
+    }
+
+    /// `connect(account:)`, which also says how the session it connected on came about: the session already
+    /// on this device as it was, a renewal of the stored token made without the passkey, or a passkey
+    /// ceremony run in this call.
+    ///
+    /// The origin is this call's own, returned with its handle, so another connect on this client never
+    /// changes what a caller reads. A connect that throws reports none: the stored token is then as
+    /// `connect(account:)` says, which after a renewal that was stored is the renewal.
+    ///
+    /// - Parameter account: the account to sign in; `nil` lets the passkey choose.
+    /// - Returns: the signed-in account's handle and the session's origin.
+    @discardableResult
+    @MainActor
+    public func connectSession(account: UUID? = nil) async throws -> ConnectedSession {
         guard !isDeletingAccount else { throw ArkavoError.invalidState }
         print("ArkavoClient: Connecting...")
         // Check current state more thoroughly
@@ -509,7 +554,7 @@ public final class ArkavoClient: NSObject {
                 // The stored token may be a renewal of the one this client connected with.
                 self.connectedToken = storedToken
                 print("Already connected, no need to reconnect")
-                return handle
+                return ConnectedSession(handle: handle, origin: .stored)
             }
             // Connected, but no handle to return, not `account`'s session, or the stored session is no
             // longer this client's account's (another Arkavo app in the shared keychain group stored
@@ -551,11 +596,16 @@ public final class ArkavoClient: NSObject {
             var token = cachedToken
             // One renewal at most: a renewed token the server refuses is not renewed again.
             var mayRenew = true
+            // `.renewal` once `token` is a renewal.
+            var origin = ConnectedSession.Origin.stored
             do {
                 currentState = .connecting
                 if isExpiring(token) {
                     mayRenew = false
-                    if let renewed = try await renewedSessionToken(replacing: token) { token = renewed }
+                    if let renewed = try await renewedSessionToken(replacing: token) {
+                        token = renewed
+                        origin = .renewal
+                    }
                     guard isCurrent() else { throw CancellationError() }
                 }
                 while true {
@@ -570,10 +620,11 @@ public final class ArkavoClient: NSObject {
                         guard let renewed = try await renewedSessionToken(replacing: token) else { throw answer }
                         guard isCurrent() else { throw CancellationError() }
                         token = renewed
+                        origin = .renewal
                     }
                 }
                 connectedToken = token
-                return cachedHandle
+                return ConnectedSession(handle: cachedHandle, origin: origin)
             } catch {
                 guard isCurrent() else { throw CancellationError() }
                 if error is CancellationError {
@@ -628,7 +679,7 @@ public final class ArkavoClient: NSObject {
             currentState = .connecting
             try await openSocket(reply.token, isCurrent)
             connectedToken = reply.token
-            return reply.handle
+            return ConnectedSession(handle: reply.handle, origin: .passkeyCeremony)
         } catch {
             guard isCurrent() else {
                 throw CancellationError()
