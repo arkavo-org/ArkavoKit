@@ -91,6 +91,13 @@ public enum PasskeyCredentialAttestation {
     /// ES256, 4,627 for ML-DSA-87. An unprotected map that carries alg (1) is refused. Other int and text labels, and the
     /// rest of the unprotected map, refuse nothing; `verify` reads the handle from label 15.
     public static func envelope(_ bytes: Data) throws -> CredentialAttestationEnvelope {
+        try sign1(bytes, contentType: contentType)
+    }
+
+    /// `envelope`'s rules for a COSE_Sign1 whose protected header names `contentType`. With nil the header may name any
+    /// content type or none, which reads the COSE_Sign1 inside identity.arkavo.net's other signed tokens; a token read
+    /// that way is not an attestation, and `verify` refuses its claims.
+    static func sign1(_ bytes: Data, contentType: String?) throws -> CredentialAttestationEnvelope {
         var reader = CBORReader(bytes: Array(bytes))
         guard var item = try? reader.read(), reader.isAtEnd else { throw CatalogBundleError.attestationEnvelope }
         if case .tag(18, let tagged) = item { item = tagged }
@@ -98,7 +105,7 @@ public enum PasskeyCredentialAttestation {
               case .bytes(let protected) = items[0], case .map(let unprotected) = items[1],
               case .bytes(let payload) = items[2], case .bytes(let signature) = items[3],
               !unprotected.contains(where: { label($0.0) == .uint(1) }),
-              let header = header(protected: protected),
+              let header = header(protected: protected, contentType: contentType),
               let signature = CredentialAttestationEnvelope.Signature(algorithm: header.algorithm, bytes: signature) else {
             throw CatalogBundleError.attestationEnvelope
         }
@@ -118,20 +125,33 @@ public enum PasskeyCredentialAttestation {
     /// signatures and non-minimal heads at any level are accepted, so never dedupe or cache by attestation bytes.
     public static func verify(_ envelope: CredentialAttestationEnvelope, key: IdentityKey,
                               now: Int64) throws -> PasskeyCredential {
-        let signed = sigStructure(protected: envelope.protected, payload: envelope.payload)
-        let isSigned = switch (envelope.signature, key) {
-        case (.es256(let signature), .es256(let key)): key.isValidSignature(signature, for: signed)
-        case (.mlDSA87(let signature), .mlDSA87(let key)): key.isValidSignature(signature, for: signed)
-        case (.es256, .mlDSA87), (.mlDSA87, .es256): false
-        }
-        guard isSigned else { throw CatalogBundleError.attestationSignature }
+        try verify(envelope, key: key, now: now, issuer: issuer, relyingPartyID: relyingPartyID)
+    }
+
+    /// `verify` for an attestation whose `iss` is `issuer` and whose `rpId` is `relyingPartyID`. The public `verify`
+    /// accepts identity.arkavo.net's alone.
+    static func verify(_ envelope: CredentialAttestationEnvelope, key: IdentityKey, now: Int64, issuer: String,
+                       relyingPartyID: String) throws -> PasskeyCredential {
+        guard isSigned(envelope, by: key) else { throw CatalogBundleError.attestationSignature }
         let handle = handle(protectedHeader: Array(envelope.protected))
-        guard let credential = credential(payload: Array(envelope.payload), handle: handle) else {
+        guard let credential = credential(payload: Array(envelope.payload), handle: handle, issuer: issuer,
+                                          relyingPartyID: relyingPartyID) else {
             throw CatalogBundleError.attestationClaims
         }
         // iat is 0…Int64.max, so iat − 60 cannot overflow where now + 60 could.
         guard credential.issuedAt - maxClockSkew <= now else { throw CatalogBundleError.attestationFromFuture }
         return credential
+    }
+
+    /// Whether `key` made the envelope's signature over its protected header and payload. A key whose algorithm is not
+    /// the one the protected header names did not.
+    static func isSigned(_ envelope: CredentialAttestationEnvelope, by key: IdentityKey) -> Bool {
+        let signed = sigStructure(protected: envelope.protected, payload: envelope.payload)
+        return switch (envelope.signature, key) {
+        case (.es256(let signature), .es256(let key)): key.isValidSignature(signature, for: signed)
+        case (.mlDSA87(let signature), .mlDSA87(let key)): key.isValidSignature(signature, for: signed)
+        case (.es256, .mlDSA87), (.mlDSA87, .es256): false
+        }
     }
 
     /// `Sig_structure` for COSE_Sign1 with empty external data: `["Signature1", protected, h'', payload]`, the byte strings
@@ -179,8 +199,10 @@ public enum PasskeyCredentialAttestation {
         }
     }
 
-    /// The alg and kid of a protected header that passes the envelope's rules, or nil.
-    private static func header(protected bytes: [UInt8]) -> (algorithm: IdentityKeyAlgorithm, keyID: [UInt8])? {
+    /// The alg and kid of a protected header that passes the envelope's rules, or nil. A nil `expectedContentType`
+    /// leaves label 3 unread.
+    private static func header(protected bytes: [UInt8],
+                               contentType expectedContentType: String?) -> (algorithm: IdentityKeyAlgorithm, keyID: [UInt8])? {
         var reader = CBORReader(bytes: bytes)
         guard let item = try? reader.read(), reader.isAtEnd, case .map(let pairs) = item else { return nil }
         var seen = Set<Label>()
@@ -195,12 +217,14 @@ public enum PasskeyCredentialAttestation {
             default: continue
             }
         }
-        guard let algorithm = IdentityKeyAlgorithm(cose: alg), case .text(let type)? = contentType,
-              isText(type, self.contentType), case .bytes(let kid)? = kid, !kid.isEmpty else { return nil }
+        guard let algorithm = IdentityKeyAlgorithm(cose: alg), case .bytes(let kid)? = kid, !kid.isEmpty else { return nil }
+        if let expectedContentType {
+            guard case .text(let type)? = contentType, isText(type, expectedContentType) else { return nil }
+        }
         return (algorithm, kid)
     }
 
-    /// The handle in a protected header that passed `header(protected:)`'s rules: label 15 is a map in which the text key
+    /// The handle in a protected header that passed `header(protected:contentType:)`'s rules: label 15 is a map in which the text key
     /// `arkavo_handle` appears once, and its value is text of `CatalogField.isValidHandle`'s shape. Anything else gives
     /// nil and refuses nothing. The map's other keys are ignored.
     private static func handle(protectedHeader bytes: [UInt8]) -> String? {
@@ -218,7 +242,8 @@ public enum PasskeyCredentialAttestation {
     // MARK: The payload
 
     /// The payload as a credential: a map of exactly the seven text claims, each once, with nothing after it.
-    private static func credential(payload: [UInt8], handle: String?) -> PasskeyCredential? {
+    private static func credential(payload: [UInt8], handle: String?, issuer: String,
+                                   relyingPartyID: String) -> PasskeyCredential? {
         var reader = CBORReader(bytes: payload)
         guard let item = try? reader.read(), reader.isAtEnd, case .map(let pairs) = item,
               pairs.count == claimNames.count else { return nil }
@@ -228,11 +253,11 @@ public enum PasskeyCredentialAttestation {
                   claims.updateValue(value, forKey: name) == nil else { return nil }
         }
         guard case .text(let typ)? = claims["typ"], isText(typ, self.typ),
-              case .text(let issuer)? = claims["iss"], isText(issuer, self.issuer),
+              case .text(let attestedIssuer)? = claims["iss"], isText(attestedIssuer, issuer),
               case .text(let subject)? = claims["sub"], !subject.utf8.isEmpty,
               case .bytes(let credentialID)? = claims["credentialId"], !credentialID.isEmpty,
               let publicKey = publicKey(claims["publicKey"]),
-              case .text(let relyingPartyID)? = claims["rpId"], isText(relyingPartyID, self.relyingPartyID),
+              case .text(let attestedRPID)? = claims["rpId"], isText(attestedRPID, relyingPartyID),
               case .uint(let issuedAt)? = claims["iat"], issuedAt <= UInt64(Int64.max) else { return nil }
         return PasskeyCredential(subject: subject, credentialID: Data(credentialID), publicKey: publicKey,
                                  issuedAt: Int64(issuedAt), handle: handle)
