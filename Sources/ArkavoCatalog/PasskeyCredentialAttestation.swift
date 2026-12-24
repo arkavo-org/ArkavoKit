@@ -40,7 +40,8 @@ public struct CredentialAttestationEnvelope: Sendable, CustomStringConvertible, 
         }
     }
 
-    /// Only `PasskeyCredentialAttestation.envelope` makes one, so `keyID` always comes from the `protected` bytes beside it.
+    /// Only `PasskeyCredentialAttestation.sign1` makes one (`envelope` for an attestation), so `keyID` always comes
+    /// from the `protected` bytes beside it. One made for another content type is not an attestation.
     fileprivate init(keyID: Data, protected: Data, payload: Data, signature: Signature) {
         self.keyID = keyID
         self.protected = protected
