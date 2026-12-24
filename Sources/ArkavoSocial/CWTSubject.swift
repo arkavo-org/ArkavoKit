@@ -5,7 +5,8 @@ import Foundation
 /// is the claims map as a byte string.
 ///
 /// The signature is NOT verified: the server is the verifier. The callers only
-/// need to know which account a token names (its `sub`, an account UUID):
+/// need to know which account a token names (its `sub`, an account UUID), and
+/// `connect` when a stored token expires (its `exp`), to renew it first:
 /// account deletion scopes its sign-in to the stored token's `sub`, checks the
 /// fresh token's against it, and compares the two before removing the stored
 /// one; `connect(account:)` reuses a cached session only when its token's `sub`
@@ -26,9 +27,30 @@ enum CWTSubject {
         return (sub, cti)
     }
 
-    /// Reads claims 2 (`sub`, text) and 7 (`cti`, bytes) until both are read, or
-    /// only `sub` with `stoppingAtSub`. A claim of another type is not read.
-    private static func claims(fromToken token: String, stoppingAtSub: Bool) -> (sub: String?, cti: Data?)? {
+    /// The token's `exp` (claim 4): when it expires, in whole seconds since 1970. nil when the token is
+    /// unreadable or carries no whole-number `exp`.
+    static func exp(fromToken token: String) -> Int64? {
+        guard let claims = claimsBytes(fromToken: token) else { return nil }
+        var c = Reader(bytes: claims)
+        guard let pairs = c.readMapHeader() else { return nil }
+        for _ in 0 ..< pairs {
+            let savedIndex = c.i
+            if let key = c.readUInt() {
+                if key == 4 {
+                    guard let seconds = c.readUInt(), seconds <= UInt64(Int64.max) else { return nil }
+                    return Int64(seconds)
+                }
+                guard c.skipItem() else { return nil }
+            } else {
+                c.i = savedIndex
+                guard c.skipItem(), c.skipItem() else { return nil }
+            }
+        }
+        return nil
+    }
+
+    /// The token's claims map, still encoded: the third element of its COSE_Sign1.
+    private static func claimsBytes(fromToken token: String) -> [UInt8]? {
         var b64 = token.replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         while b64.count % 4 != 0 { b64 += "=" }
@@ -40,6 +62,13 @@ enum CWTSubject {
               r.skipItem(),
               let claims = r.readByteString()
         else { return nil }
+        return claims
+    }
+
+    /// Reads claims 2 (`sub`, text) and 7 (`cti`, bytes) until both are read, or
+    /// only `sub` with `stoppingAtSub`. A claim of another type is not read.
+    private static func claims(fromToken token: String, stoppingAtSub: Bool) -> (sub: String?, cti: Data?)? {
+        guard let claims = claimsBytes(fromToken: token) else { return nil }
         var c = Reader(bytes: claims)
         guard let pairs = c.readMapHeader() else { return nil }
         var sub: String?

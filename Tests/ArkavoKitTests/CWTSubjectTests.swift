@@ -15,6 +15,29 @@ final class CWTSubjectTests: XCTestCase {
         XCTAssertNil(CWTSubject.sub(fromToken: ""))
     }
 
+    func testReadsTheExpiry() {
+        XCTAssertEqual(CWTSubject.exp(fromToken: TestCWT.token(sub: "arkavo:me", cti: [1], exp: 1_790_003_600)), 1_790_003_600)
+        // {-1: "x", 4: 23}: a negative key before it, and a one-byte value.
+        XCTAssertEqual(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA2, 0x20] + TestCWT.tstr("x") + [0x04, 0x17])), 23)
+    }
+
+    /// No `exp`, one that is not a whole number of seconds, and one past `Int64`: none is an expiry.
+    func testAnExpiryThatIsNotAWholeNumberIsNil() {
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.token(sub: "arkavo:me", cti: [1])))
+        XCTAssertNil(CWTSubject.exp(fromToken: "not-a-cwt"))
+        XCTAssertNil(CWTSubject.exp(fromToken: ""))
+        // 4: -1
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA1, 0x04, 0x20])))
+        // 4: 1.5 (a half-precision float)
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA1, 0x04, 0xF9, 0x3E, 0x00])))
+        // 4: "soon"
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA1, 0x04] + TestCWT.tstr("soon"))))
+        // 4: 2^64-1
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA1, 0x04, 0x1B] + [UInt8](repeating: 0xFF, count: 8))))
+        // A claims map that ends before its count says.
+        XCTAssertNil(CWTSubject.exp(fromToken: TestCWT.wrap(claims: [0xA2, 0x01, 0x00])))
+    }
+
     func testSkipsNonUIntClaimKeys() {
         // claims map: {-1: "x", 2: "arkavo:me"} — a negative key precedes sub
         let claims: [UInt8] = [0xA2, 0x20] + TestCWT.tstr("x") + [0x02] + TestCWT.tstr("arkavo:me")

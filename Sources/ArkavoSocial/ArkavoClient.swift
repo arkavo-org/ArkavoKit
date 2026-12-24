@@ -38,10 +38,11 @@ public enum ArkavoError: Error {
     case registrationUnconfirmed(retryAfter: Date)
     /// `connect` couldn't use the stored session because the server couldn't be reached or failed: no connection, no
     /// answer in time, an answer other than a refusal of the session, or a connection that failed while it was being
-    /// set up. Only `connect`'s stored-session path throws it. The stored session is intact and no sign-in was
-    /// started, so a later `connect` tries it again. A session the server refuses (401 or 403) is removed instead,
-    /// and the passkey sign-in runs. Any other answer, a 503 or a 4xx given before the token is read included, keeps
-    /// the session, which the server may still refuse on a later attempt.
+    /// set up. The same when the stored token had to be renewed first and the renewal got no answer or identity
+    /// failed. Only `connect`'s stored-session path throws it. The stored token is intact and no sign-in was
+    /// started, so a later `connect` tries it again. A session the server refuses (a 401 that a renewal doesn't
+    /// mend, or a 403) is removed instead, and the passkey sign-in runs. Any other answer, a 503 or a 4xx given
+    /// before the token is read included, keeps the session, which the server may still refuse on a later attempt.
     case serverUnreachable
 }
 
@@ -53,6 +54,9 @@ struct WebSocketHandshakeAnswer: Error {
 
     /// A refusal of the session token presented.
     var refusesSession: Bool { status == 401 || status == 403 }
+
+    /// The refusal an expired token gets, which a renewed token can mend. A 403 refuses a token that is still valid.
+    var asksForAFreshToken: Bool { status == 401 }
 }
 
 /// Readable text for the errors a person can act on. The other cases keep the system's
@@ -338,6 +342,11 @@ public final class ArkavoClient: NSObject {
                 self?.handleSocketState(newState, from: task)
             }
         }
+        socketDelegate.setCloseHandler { [weak self] code, task in
+            Task { @MainActor [weak self] in
+                self?.handleSocketClose(code, from: task)
+            }
+        }
     }
 
     // MARK: - Socket callbacks
@@ -348,6 +357,11 @@ public final class ArkavoClient: NSObject {
     /// overwrite the state that replaced it. Internal so tests can drive it.
     func handleSocketState(_ newState: ArkavoClientState, from task: URLSessionTask) {
         guard task === webSocket else { return }
+        // A socket the server closed completes with an error as well; the close is what happened.
+        if case .error = newState, let socket = task as? URLSessionWebSocketTask, Self.endsConnection(socket.closeCode) {
+            handleSocketClose(socket.closeCode, from: task)
+            return
+        }
         print("WebSocket state changing to: \(newState)")
         currentState = newState
 
@@ -378,6 +392,23 @@ public final class ArkavoClient: NSObject {
         case .authenticating:
             print("authenticating")
         }
+    }
+
+    /// The close codes that end the connection without a failure: the server's normal closure (1000) and its
+    /// closure for a policy violation (1008), the code for a connection it will no longer serve as presented.
+    nonisolated static func endsConnection(_ code: URLSessionWebSocketTask.CloseCode) -> Bool {
+        code == .normalClosure || code == .policyViolation
+    }
+
+    /// Applies a close frame the server sent on `task`. With a code that `endsConnection`, the socket is torn
+    /// down and the state becomes `.disconnected`, not `.error`: pending message handlers fail, the stored
+    /// session token is left, and nothing reconnects (the app decides when to call `connect` again). Any
+    /// other code is left to the socket's failure, as before. Dropped when `task` is no longer `webSocket`.
+    /// Internal so tests can drive it.
+    func handleSocketClose(_ code: URLSessionWebSocketTask.CloseCode, from task: URLSessionTask) {
+        guard task === webSocket, Self.endsConnection(code) else { return }
+        print("WebSocket closed by the server: code \(code.rawValue)")
+        tearDownConnection(error: ArkavoError.connectionFailed("Connection closed by the server"))
     }
 
     // MARK: - Public Methods
@@ -435,11 +466,20 @@ public final class ArkavoClient: NSObject {
     ///
     /// Connected but with no stored handle to return, or when the stored token is
     /// no longer this client's account's, it likewise closes the live socket
-    /// (pending message handlers fail) and signs in again. A stored token
-    /// the server refuses (401 or 403) is removed, only while it is still the one
-    /// presented, and the ceremony runs. When the stored session's connection fails
-    /// any other way (no connection, no answer in time, another answer, or a failure
-    /// while it is set up), the token is kept, no ceremony starts, and this throws
+    /// (pending message handlers fail) and signs in again.
+    ///
+    /// A stored token that has expired, or will within a minute, is renewed
+    /// first through this app's passkey session (as `renewSession(expecting:)`
+    /// does, for the token's own account), and so is one the server answers with
+    /// a 401, once. The renewed token is stored in its place and presented, with
+    /// no sheet. With no session to renew with (none, another account's, or one
+    /// that has ended), the stored token is presented as it is.
+    ///
+    /// A stored token the server still refuses (a 401 that no renewal mended, or a
+    /// 403) is removed, only while it is still the one presented, and the ceremony
+    /// runs. When the stored session's connection or its renewal fails any other
+    /// way (no connection, no answer in time, another answer, or a failure while
+    /// it is set up), the token is kept, no ceremony starts, and this throws
     /// `ArkavoError.serverUnreachable`. The socket always presents the token this
     /// sign-in adopted, so the handle returned is the socket's account's.
     ///
@@ -493,9 +533,12 @@ public final class ArkavoClient: NSObject {
 
         // Fast path: try the cached CWT before running the passkey ceremony.
         // Server is authoritative — if the handshake succeeds, we skip the
-        // WebAuthn ceremony entirely. If the server refuses the token (401 or 403),
-        // it is removed, only while it is still the one read here, and the ceremony
-        // below runs. Any other failure keeps the token and throws
+        // WebAuthn ceremony entirely. A token that is expiring by its own `exp`,
+        // or that the server answers with a 401, is renewed once through the
+        // passkey session and its renewal presented. If the server still refuses
+        // the token (a 401 after that, or a 403), it is removed, only while it is
+        // still the one presented, and the ceremony below runs. Any other failure,
+        // of the socket or of the renewal, keeps the token and throws
         // `serverUnreachable` without a ceremony. A token without a stored
         // handle is not a session, and neither is another account's when `account`
         // is asked for; such a token is left, and the ceremony's own replaces it.
@@ -504,10 +547,32 @@ public final class ArkavoClient: NSObject {
         if Self.reusesCachedSession(token: cachedToken, handle: cachedHandle, account: account),
            let cachedToken, let cachedHandle
         {
+            // What the socket presents: the stored token, or its renewal.
+            var token = cachedToken
+            // One renewal at most: a renewed token the server refuses is not renewed again.
+            var mayRenew = true
             do {
                 currentState = .connecting
-                try await openSocket(cachedToken, isCurrent)
-                connectedToken = cachedToken
+                if isExpiring(token) {
+                    mayRenew = false
+                    if let renewed = try await renewedSessionToken(replacing: token) { token = renewed }
+                    guard isCurrent() else { throw CancellationError() }
+                }
+                while true {
+                    do {
+                        try await openSocket(token, isCurrent)
+                        break
+                    } catch let answer as WebSocketHandshakeAnswer where answer.asksForAFreshToken && mayRenew {
+                        guard isCurrent() else { throw CancellationError() }
+                        mayRenew = false
+                        tearDownConnection(error: ArkavoError.connectionFailed("Cached session handshake failed"))
+                        currentState = .connecting
+                        guard let renewed = try await renewedSessionToken(replacing: token) else { throw answer }
+                        guard isCurrent() else { throw CancellationError() }
+                        token = renewed
+                    }
+                }
+                connectedToken = token
                 return cachedHandle
             } catch {
                 guard isCurrent() else { throw CancellationError() }
@@ -516,13 +581,13 @@ public final class ArkavoClient: NSObject {
                     throw error
                 }
                 guard let answer = error as? WebSocketHandshakeAnswer, answer.refusesSession else {
-                    print("ArkavoClient: the stored session's handshake failed (\(Self.describeHandshakeFailure(error))); keeping it")
+                    print("ArkavoClient: the stored session could not be used (\(Self.describeHandshakeFailure(error))); keeping it")
                     tearDownConnection(error: ArkavoError.serverUnreachable)
                     currentState = .error(ArkavoError.serverUnreachable)
                     throw ArkavoError.serverUnreachable
                 }
                 print("ArkavoClient: the server refused the stored session (status \(answer.status)); falling back to passkey ceremony")
-                credentialStore.deleteAuthenticationToken(ifStill: cachedToken)
+                credentialStore.deleteAuthenticationToken(ifStill: token)
                 tearDownConnection(error: ArkavoError.connectionFailed("Cached session handshake failed"))
             }
         } else if cachedToken != nil {
@@ -584,6 +649,52 @@ public final class ArkavoClient: NSObject {
             currentState = .error(error)
             throw error
         }
+    }
+
+    /// How long before a stored session token's `exp` `connect` renews it instead of presenting it, in seconds.
+    static let sessionTokenRenewalMargin: Int64 = 60
+
+    /// Whether the stored session token `token` has expired, or will within `sessionTokenRenewalMargin`: its
+    /// `exp` (read without a signature check) against identity's clock as this device knows it. A token with
+    /// no readable `exp` is not known to be expiring, and the server's answer decides.
+    private func isExpiring(_ token: String) -> Bool {
+        guard let exp = CWTSubject.exp(fromToken: token) else { return false }
+        let now = Int64(passkeySessions.now().timeIntervalSince1970) + passkeySessions.identityClockOffset
+        return exp - Self.sessionTokenRenewalMargin <= now
+    }
+
+    /// A renewal of the stored session token `token` for `connect` to present, from this app's passkey session
+    /// when that is the token's account's. It is saved in `token`'s place while the stored token is still that
+    /// account's; another account's, which another Arkavo app may have stored meanwhile, is left.
+    ///
+    /// nil when no renewal is to be had: the token names no account, this app holds no session or another
+    /// account's, the session has ended, or its device key can't sign. `connect` then goes on with `token`.
+    ///
+    /// - Throws: `ArkavoError.serverUnreachable` when the renewal never left the device, its answer was lost, or
+    ///   identity failed. Nothing is removed, and `connect` starts no sign-in.
+    private func renewedSessionToken(replacing token: String) async throws -> String? {
+        guard let account = Self.account(ofAuthToken: token) else { return nil }
+        let renewed: RenewedSession
+        do {
+            renewed = try await renewSession(expecting: account)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch PasskeySessionError.serverFailure, PasskeySessionError.sessionEnded(.responseLost), is URLError {
+            print("ArkavoClient: the stored session's renewal got no answer; keeping its token")
+            throw ArkavoError.serverUnreachable
+        } catch {
+            print("ArkavoClient: no renewal for the stored session (\(ConsoleOutput.describe(error)))")
+            return nil
+        }
+        if let stored = credentialStore.authenticationToken(), Self.isSameAccount(stored, renewed.token) {
+            do {
+                try credentialStore.saveAuthenticationToken(renewed.token)
+            } catch {
+                // The socket still presents it; the next connect renews again.
+                print("ArkavoClient: the renewed token could not be stored: \(ConsoleOutput.describe(error))")
+            }
+        }
+        return renewed.token
     }
 
     /// Opens the socket presenting `token` and swaps keys (`openSocket`'s live implementation).
@@ -1754,6 +1865,11 @@ public final class ArkavoClient: NSObject {
             }
 
         case let .failure(error):
+            // The receive of a socket the server closed fails too; the close is what happened.
+            if Self.endsConnection(task.closeCode) {
+                handleSocketClose(task.closeCode, from: task)
+                return
+            }
             print("WebSocket receive error: \(ConsoleOutput.describe(error))")
             currentState = .error(error)
             delegate?.clientDidReceiveError(self, error: error)
@@ -2792,13 +2908,22 @@ private class AuthenticationDelegate: NSObject, ASAuthorizationControllerDelegat
 
 private actor WebSocketStateHandler {
     var stateHandler: ((ArkavoClientState, URLSessionTask) async -> Void)?
+    var closeHandler: ((URLSessionWebSocketTask.CloseCode, URLSessionTask) async -> Void)?
 
     func updateHandler(_ handler: @escaping (ArkavoClientState, URLSessionTask) -> Void) {
         stateHandler = handler
     }
 
+    func updateCloseHandler(_ handler: @escaping (URLSessionWebSocketTask.CloseCode, URLSessionTask) -> Void) {
+        closeHandler = handler
+    }
+
     func handleState(_ state: ArkavoClientState, from task: URLSessionTask) async {
         await stateHandler?(state, task)
+    }
+
+    func handleClose(_ code: URLSessionWebSocketTask.CloseCode, from task: URLSessionTask) async {
+        await closeHandler?(code, task)
     }
 }
 
@@ -2811,6 +2936,12 @@ private final class WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, @u
         }
     }
 
+    func setCloseHandler(_ handler: @Sendable @escaping (URLSessionWebSocketTask.CloseCode, URLSessionTask) -> Void) {
+        Task {
+            await stateHandler.updateCloseHandler(handler)
+        }
+    }
+
     public func urlSession(_: URLSession,
                            webSocketTask: URLSessionWebSocketTask,
                            didOpenWithProtocol protocol: String?)
@@ -2818,6 +2949,18 @@ private final class WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, @u
         print("WebSocket did connect with protocol: \(`protocol` ?? "none")")
         Task {
             await stateHandler.handleState(.connected, from: webSocketTask)
+        }
+    }
+
+    /// The server's close frame. Its reason is not read: only the code decides what the client does.
+    public func urlSession(_: URLSession,
+                           webSocketTask: URLSessionWebSocketTask,
+                           didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+                           reason _: Data?)
+    {
+        print("WebSocket did close with code \(closeCode.rawValue)")
+        Task {
+            await stateHandler.handleClose(closeCode, from: webSocketTask)
         }
     }
 
