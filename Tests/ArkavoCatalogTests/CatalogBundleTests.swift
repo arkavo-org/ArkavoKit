@@ -56,11 +56,11 @@ struct CatalogBundleTests {
         fields.authenticatorData = Self.b64(4_096)
         fields.clientDataJSON = Self.b64(4_096)
         fields.signature = Self.b64(80)
-        fields.credential = Self.b64(4_096)
+        fields.credential = Self.b64(16_384)
         let bundle = try CatalogBundle.decode(fields.json)
         #expect(bundle.pointer.count == 1_024 && bundle.credentialID.count == 1_023 && bundle.signature.count == 80)
         #expect(bundle.authenticatorData.count == 4_096 && bundle.clientDataJSON.count == 4_096)
-        #expect(bundle.attestation.count == 4_096)
+        #expect(bundle.attestation.count == 16_384)
         #expect(fields.json.count <= CatalogBundle.maxBytes)
     }
 
@@ -99,14 +99,14 @@ struct CatalogBundleTests {
         .init("authenticatorData of 4097 bytes", field { $0.authenticatorData = b64(4_097) }),
         .init("clientDataJSON of 4097 bytes", field { $0.clientDataJSON = b64(4_097) }),
         .init("a signature of 81 bytes", field { $0.signature = b64(81) }),
-        .init("a credential of 4097 bytes", field { $0.credential = b64(4_097) }),
+        .init("a credential of 16385 bytes", field { $0.credential = b64(16_385) }),
         .init("an empty pointer", field { $0.pointer = "" }),
         .init("an empty credentialId", field { $0.credentialID = "" }),
         .init("an empty authenticatorData", field { $0.authenticatorData = "" }),
         .init("an empty clientDataJSON", field { $0.clientDataJSON = "" }),
         .init("an empty signature", field { $0.signature = "" }),
         .init("an empty credential", field { $0.credential = "" }),
-        .init("input over 32768 bytes", Fields().json + Data(repeating: 0x20, count: 32_768)),
+        .init("input over 65536 bytes", Fields().json + Data(repeating: 0x20, count: 65_536)),
         .init("a trailing x", Fields().json + Data("x".utf8)),
         .init("a leading BOM", Data([0xEF, 0xBB, 0xBF]) + Fields().json),
         .init("not an object", "[]"),
@@ -148,7 +148,8 @@ struct CatalogBundleTests {
             switch self {
             case .pointer: 1_024
             case .credentialID: 1_023
-            case .authenticatorData, .clientDataJSON, .attestation: 4_096
+            case .authenticatorData, .clientDataJSON: 4_096
+            case .attestation: 16_384
             case .signature: 80
             }
         }
@@ -233,7 +234,7 @@ struct CatalogBundleTests {
 
         let largest = try CatalogBundle(pointer: Self.bytes(1_024), credentialID: Self.bytes(1_023),
                                         authenticatorData: Self.bytes(4_096), clientDataJSON: Self.bytes(4_096),
-                                        signature: Self.bytes(80), attestation: Self.bytes(4_096))
+                                        signature: Self.bytes(80), attestation: Self.bytes(16_384))
         let encoded = largest.encoded()
         #expect(encoded.count <= CatalogBundle.maxBytes)
         #expect(String(decoding: encoded, as: UTF8.self).contains("-"))

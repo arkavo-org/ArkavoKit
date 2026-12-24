@@ -14,7 +14,7 @@ struct PasskeyCredentialAttestationTests {
     private static let golden = Fixture.goldenAttestation
     private static let contentType = "application/arkavo-passkey-credential+cbor"
 
-    private static func verify(_ bytes: Data, key: P256.Signing.PublicKey = Fixture.idpPublicKey,
+    private static func verify(_ bytes: Data, key: IdentityKey = Fixture.idpKey,
                                now: Int64 = later) throws -> PasskeyCredential {
         try Attestation.verify(try Attestation.envelope(bytes), key: key, now: now)
     }
@@ -40,7 +40,7 @@ struct PasskeyCredentialAttestationTests {
     func goldenAttestationVerifies() throws {
         let envelope = try Attestation.envelope(Self.golden)
         #expect(envelope.keyID == Data("arkavo-fixture-kid-1".utf8))
-        let credential = try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: 1_800_000_000)
+        let credential = try Attestation.verify(envelope, key: Fixture.idpKey, now: 1_800_000_000)
         #expect(Array(credential.subject.utf8) == Array("0a1b2c3d-0000-4000-8000-000000000001".utf8))
         #expect(credential.credentialID == Data(0..<16))
         #expect(credential.issuedAt == 1_760_000_000)
@@ -67,7 +67,11 @@ struct PasskeyCredentialAttestationTests {
         let envelope = try Attestation.envelope(Self.golden)
         #expect(envelope.protected == Self.golden[4..<74])
         #expect(envelope.payload == Self.golden[78..<334])
-        #expect(envelope.signature.rawRepresentation == Self.golden[336..<400])
+        guard case .es256(let signature) = envelope.signature else {
+            Issue.record("the golden attestation's signature is ES256")
+            return
+        }
+        #expect(signature.rawRepresentation == Self.golden[336..<400])
     }
 
     @Test(arguments: [0, 1, 23, 24, 255, 256, 65_535, 65_536])
@@ -150,6 +154,8 @@ struct PasskeyCredentialAttestationTests {
             .init("content type with a trailing space", Fixture.mintAttestation(contentType: .text(contentType + " "))),
             .init("content type in upper case", Fixture.mintAttestation(contentType: .text(contentType.uppercased()))),
             .init("alg −35 (ES384)", Fixture.mintAttestation(alg: .nint(34))),
+            .init("alg −50 (ML-DSA-87) over a 64-byte signature", Fixture.mintAttestation(alg: .nint(49))),
+            .init("alg −9 (ESP256)", Fixture.mintAttestation(alg: .nint(8))),
             .init("alg +7", Fixture.mintAttestation(alg: .uint(7))),
             .init("alg as the text ES256", Fixture.mintAttestation(alg: .text("ES256"))),
             .init("no alg", Fixture.mintAttestation(alg: nil)),
@@ -158,6 +164,15 @@ struct PasskeyCredentialAttestationTests {
             .init("no kid", Fixture.mintAttestation(kid: nil)),
             .init("an empty kid", Fixture.mintAttestation(kid: .bytes([]))),
             .init("a text kid", Fixture.mintAttestation(kid: .text("arkavo-fixture-kid-1"))),
+            .init("alg ES256 in the unprotected map too", Fixture.signAttestation(
+                protected: TestCBOR.map(Fixture.goldenProtected).data, payload: TestCBOR.map(Fixture.goldenClaims).data,
+                unprotected: .map([(.uint(1), .nint(6))]))),
+            .init("another alg in the unprotected map", Fixture.signAttestation(
+                protected: TestCBOR.map(Fixture.goldenProtected).data, payload: TestCBOR.map(Fixture.goldenClaims).data,
+                unprotected: .map([(.uint(4), .bytes(Array(Fixture.goldenKID))), (.uint(1), .nint(34))]))),
+            .init("alg ES256 only in the unprotected map", Fixture.signAttestation(
+                protected: TestCBOR.map(Array(Fixture.goldenProtected.dropFirst())).data,
+                payload: TestCBOR.map(Fixture.goldenClaims).data, unprotected: .map([(.uint(1), .nint(6))]))),
         ]
         let protectedHeaders: [Case] = [
             .init("a protected map that repeats label 1", signed(protected: [(.uint(1), .nint(6))] + Fixture.goldenProtected)),
@@ -200,17 +215,17 @@ struct PasskeyCredentialAttestationTests {
             (.uint(5), .bytes([UInt8](repeating: 0, count: 16))), (.nint(9), .uint(1)), (.text("note"), .text("x"))])),
         .init("a non-empty unprotected map", Fixture.signAttestation(
             protected: TestCBOR.map(Fixture.goldenProtected).data, payload: TestCBOR.map(Fixture.goldenClaims).data,
-            unprotected: .map([(.uint(4), .bytes(Array("another-kid".utf8))), (.uint(1), .nint(34)), (.uint(2), .array([]))]))),
+            unprotected: .map([(.uint(4), .bytes(Array("another-kid".utf8))), (.uint(3), .text("x")), (.uint(2), .array([]))]))),
         .init("a protected header nested 16 levels deep",
               signed(protected: Fixture.goldenProtected + [(.uint(99), nested(15))])),
         .init("a non-minimal head on the protected bstr", Data([0xD2, 0x84, 0x59, 0x00, 0x46]) + golden[4..<400]),
     ]
 
     @Test(arguments: acceptedEnvelopes)
-    func ignoresOtherLabelsAndTheUnprotectedMap(_ accepted: Case) throws {
+    func ignoresOtherLabelsAndTheRestOfTheUnprotectedMap(_ accepted: Case) throws {
         let envelope = try Attestation.envelope(accepted.bytes)
         #expect(envelope.keyID == Fixture.goldenKID)
-        #expect(try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: Self.later).issuedAt == 1_760_000_000)
+        #expect(try Attestation.verify(envelope, key: Fixture.idpKey, now: Self.later).issuedAt == 1_760_000_000)
     }
 
     // MARK: The signature
@@ -239,7 +254,7 @@ struct PasskeyCredentialAttestationTests {
     func refusesASignatureTheKeyDidNotMake(_ refusal: Case) throws {
         let envelope = try Attestation.envelope(refusal.bytes)
         #expect(throws: CatalogBundleError.attestationSignature) {
-            try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: Self.later)
+            try Attestation.verify(envelope, key: Fixture.idpKey, now: Self.later)
         }
     }
 
@@ -273,7 +288,7 @@ struct PasskeyCredentialAttestationTests {
     @Test
     func theGoldenBytesDoNotVerifyUnderTheLiveKey() throws {
         let live = try P256.Signing.PublicKey(x963Representation: Fixture.livePublicKeyX963)
-        #expect(throws: CatalogBundleError.attestationSignature) { try Self.verify(Self.golden, key: live) }
+        #expect(throws: CatalogBundleError.attestationSignature) { try Self.verify(Self.golden, key: .es256(live)) }
     }
 
     // MARK: The clock
@@ -380,7 +395,7 @@ struct PasskeyCredentialAttestationTests {
     func refusesClaimsThatAreNotAPasskeyCredential(_ refusal: Case) throws {
         let envelope = try Attestation.envelope(refusal.bytes)
         #expect(throws: CatalogBundleError.attestationClaims) {
-            try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: Self.later)
+            try Attestation.verify(envelope, key: Fixture.idpKey, now: Self.later)
         }
     }
 
@@ -441,7 +456,7 @@ struct PasskeyCredentialAttestationTests {
         #expect(bytes.count == 436)
         let envelope = try Attestation.envelope(bytes)
         #expect(envelope.keyID == Fixture.goldenKID)
-        let credential = try Attestation.verify(envelope, key: Fixture.idpPublicKey, now: Self.later)
+        let credential = try Attestation.verify(envelope, key: Fixture.idpKey, now: Self.later)
         #expect(credential.handle.map { Array($0.utf8) } == Array("alice.arkavo.social".utf8))
         #expect(Array(credential.subject.utf8) == Array(Fixture.subject.utf8))
         #expect(credential.credentialID == Data(0..<16))

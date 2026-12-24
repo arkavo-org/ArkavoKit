@@ -38,7 +38,7 @@ struct CatalogBundleVerifierTests {
             switch self {
             case .golden: .golden()
             case .liveOnly:
-                StaticKeys([Fixture.liveKID: try! P256.Signing.PublicKey(x963Representation: Fixture.livePublicKeyX963)])
+                StaticKeys([Fixture.liveKID: .es256(try! P256.Signing.PublicKey(x963Representation: Fixture.livePublicKeyX963))])
             case .unavailable: StaticKeys([:], throwing: KeyLookupFailure.unavailable)
             }
         }

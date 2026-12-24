@@ -25,10 +25,11 @@ public enum CatalogBundleVerifier {
     /// - the pointer, `/2` or `/1` as `CatalogPointer.decode` reads them (`.pointer`), then its owner against `subject`
     ///   (`.pointerOwner`);
     /// - the attestation's envelope (`.attestationEnvelope`);
-    /// - the key `keys` gives for the envelope's kid (`.unknownKey` when it lists none). Whatever the lookup throws
-    ///   propagates unchanged;
+    /// - the key `keys` gives for the envelope's kid (`.unknownKey` when it lists none). It is asked for that one kid
+    ///   and no other key is tried. Whatever the lookup throws propagates unchanged;
     /// - the attestation's signature, claims and `iat` against `now`, in whole seconds (`.attestationSignature`,
-    ///   `.attestationClaims`, `.attestationFromFuture`);
+    ///   `.attestationClaims`, `.attestationFromFuture`). The signature is ES256 or ML-DSA-87, whichever the key is; an
+    ///   attestation whose protected `alg` is not the key's algorithm is `.attestationSignature`;
     /// - the attested sub against the owner (`.attestationSubject`), then the attested credential id against the
     ///   assertion's (`.credentialID`);
     /// - the assertion over the pointer bytes exactly as the bundle carried them, with the attested credential key, never
