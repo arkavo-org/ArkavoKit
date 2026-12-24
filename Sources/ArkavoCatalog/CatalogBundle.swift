@@ -15,12 +15,13 @@ public enum CatalogBundleError: Error, Sendable, Equatable {
 /// `{"pointer","assertion":{"credentialId","authenticatorData","clientDataJSON","signature"},"credential"}`. Each
 /// object has exactly those keys (the node refuses unknown fields, so there is no `userHandle`), and every value is a
 /// string except `assertion`. Every binary value is canonical unpadded base64url (`Base64URL`) of a bounded size.
+/// `maxBytes` holds a bundle whose every value is at its bound.
 ///
 /// This type only encodes and decodes; `CatalogBundleVerifier` verifies. It holds signatures and the attestation, so it
 /// prints and reflects as a fixed text.
 public struct CatalogBundle: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible,
     CustomReflectable {
-    public static let maxBytes = 32_768
+    public static let maxBytes = 65_536
     private static let topKeys: Set<StrictJSON.Key> = ["pointer", "assertion", "credential"]
     private static let assertionKeys: Set<StrictJSON.Key> = ["credentialId", "authenticatorData", "clientDataJSON", "signature"]
     private static let pointerSizes = 1...CatalogPointer.maxBytes
@@ -28,7 +29,8 @@ public struct CatalogBundle: Sendable, Equatable, CustomStringConvertible, Custo
     private static let authenticatorDataSizes = 1...4_096
     private static let clientDataJSONSizes = 1...4_096
     private static let signatureSizes = 1...80
-    private static let attestationSizes = 1...4_096
+    /// An ML-DSA-87 signature alone is 4,627 bytes.
+    private static let attestationSizes = 1...16_384
 
     /// The signed pointer bytes, exactly as signed.
     public let pointer: Data

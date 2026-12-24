@@ -24,6 +24,8 @@ enum CatalogV2Fixture {
     /// The IdP's private key, scalar `0x42`×32, which signed the golden attestation; `mintAttestation` signs with it.
     static let idpPrivateKey = try! P256.Signing.PrivateKey(rawRepresentation: Data(repeating: 0x42, count: 32))
     static let idpPublicKey = try! P256.Signing.PublicKey(x963Representation: idpPublicKeyX963)
+    /// The IdP key as the key set lists it: an ES256 key.
+    static let idpKey = IdentityKey.es256(idpPublicKey)
 
     /// The live set's one key and its `kid` (identity.arkavo.net, 2026-10-18). It did not sign the golden attestation.
     static let liveKID = hex("d8313ee9b4c04c461a0eb00c5f26ce08f7abd670157c48d6b5824ecf7a1ba1b9")
@@ -46,14 +48,67 @@ enum CatalogV2Fixture {
     static let goldenAndLiveKeySet = Data([0x82]) + goldenKeySet.dropFirst() + liveKeySet.dropFirst()
 
     /// One COSE_KeySet entry in authnz-rs's label order: kty (1), kid (2), alg (3) = ES256, crv (−1), x (−2), y (−3), then
-    /// `extra`. A nil kid is left out. The defaults are the golden entry, so `.array([keySetEntry()])` is `goldenKeySet`.
-    static func keySetEntry(kid: Data? = goldenKID, kty: TestCBOR = .uint(2), crv: TestCBOR = .uint(1),
-                            x: Data = idpPublicKeyX963[1..<33], y: Data = idpPublicKeyX963[33..<65],
-                            extra: [(TestCBOR, TestCBOR)] = []) -> TestCBOR {
+    /// `extra`. A nil kid or alg is left out. The defaults are the golden entry, so `.array([keySetEntry()])` is
+    /// `goldenKeySet`.
+    static func keySetEntry(kid: Data? = goldenKID, kty: TestCBOR = .uint(2), alg: TestCBOR? = .nint(6),
+                            crv: TestCBOR = .uint(1), x: Data = idpPublicKeyX963[1..<33],
+                            y: Data = idpPublicKeyX963[33..<65], extra: [(TestCBOR, TestCBOR)] = []) -> TestCBOR {
         var pairs: [(TestCBOR, TestCBOR)] = [(.uint(1), kty)]
         if let kid { pairs.append((.uint(2), .bytes(Array(kid)))) }
-        pairs += [(.uint(3), .nint(6)), (.nint(0), crv), (.nint(1), .bytes(Array(x))), (.nint(2), .bytes(Array(y)))]
+        if let alg { pairs.append((.uint(3), alg)) }
+        pairs += [(.nint(0), crv), (.nint(1), .bytes(Array(x))), (.nint(2), .bytes(Array(y)))]
         return .map(pairs + extra)
+    }
+
+    // MARK: ML-DSA-87
+
+    /// An ML-DSA-87 IdP key, from the seed `0x42`×32. Its signatures are made at run time and verified, never compared.
+    static let mlDSAPrivateKey = try! MLDSA87.PrivateKey(seedRepresentation: Data(repeating: 0x42, count: 32),
+                                                         publicKey: nil)
+    /// Its public key, 2,592 bytes, and as the key set lists it.
+    static let mlDSAPublicKey = mlDSAPrivateKey.publicKey.rawRepresentation
+    static let mlDSAKey = IdentityKey.mlDSA87(mlDSAPrivateKey.publicKey)
+    /// Its kid: the key's RFC 7638 thumbprint, 32 bytes.
+    static let mlDSAKID = akpThumbprint(pub: mlDSAPublicKey)
+
+    /// The RFC 7638 thumbprint of an ML-DSA-87 AKP key: SHA-256 of the JWK members `alg`, `kty` and `pub` in that order,
+    /// with no whitespace.
+    static func akpThumbprint(pub: Data) -> Data {
+        Data(SHA256.hash(data: Data(#"{"alg":"ML-DSA-87","kty":"AKP","pub":"\#(Base64URL.encode(pub))"}"#.utf8)))
+    }
+
+    /// One AKP COSE_KeySet entry: kty (1) = AKP (7), kid (2), alg (3) = ML-DSA-87 (−50), pub (−1), then `extra`. A nil
+    /// kid, alg or pub is left out. The defaults are the entry for `mlDSAPrivateKey`.
+    static func akpKeySetEntry(kid: Data? = mlDSAKID, kty: TestCBOR = .uint(7), alg: TestCBOR? = .nint(49),
+                               pub: TestCBOR? = .bytes(Array(mlDSAPublicKey)),
+                               extra: [(TestCBOR, TestCBOR)] = []) -> TestCBOR {
+        var pairs: [(TestCBOR, TestCBOR)] = [(.uint(1), kty)]
+        if let kid { pairs.append((.uint(2), .bytes(Array(kid)))) }
+        if let alg { pairs.append((.uint(3), alg)) }
+        if let pub { pairs.append((.nint(0), pub)) }
+        return .map(pairs + extra)
+    }
+
+    /// The set of the rollout: the golden ES256 entry, then the ML-DSA-87 entry.
+    static let mixedKeySet = TestCBOR.array([keySetEntry(), akpKeySetEntry()]).data
+
+    /// The protected header of an ML-DSA-87 attestation: alg (a nil one is left out), content type, kid.
+    static func mlDSAProtected(alg: TestCBOR? = .nint(49), kid: Data = mlDSAKID) -> [(TestCBOR, TestCBOR)] {
+        (alg.map { [(.uint(1), $0)] } ?? []) + [
+            (.uint(3), .text("application/arkavo-passkey-credential+cbor")),
+            (.uint(4), .bytes(Array(kid))),
+        ]
+    }
+
+    /// An attestation under `protected` (the ML-DSA-87 header by default) with a pure ML-DSA-87 signature by `signer`:
+    /// over the empty context, or over `context` when one is given.
+    static func mintMLDSAAttestation(protected: [(TestCBOR, TestCBOR)] = mlDSAProtected(),
+                                     claims: TestCBOR = .map(goldenClaims), unprotected: TestCBOR = .map([]),
+                                     tag: UInt64? = 18, context: Data? = nil,
+                                     signer: MLDSA87.PrivateKey = mlDSAPrivateKey) -> Data {
+        sign1(protected: TestCBOR.map(protected).data, payload: claims.data, unprotected: unprotected, tag: tag) { toSign in
+            try! context.map { try signer.signature(for: toSign, context: $0) } ?? signer.signature(for: toSign)
+        }
     }
 
     /// `D97`: the 97-byte document that P7 names, and its BLAKE3. The bytes are here only for P7's `catalogHash` and
@@ -172,14 +227,21 @@ enum CatalogV2Fixture {
         .map([(.uint(1), kty), (.nint(0), crv), (.nint(1), .bytes(Array(x))), (.nint(2), .bytes(Array(y)))] + extra)
     }
 
-    /// A COSE_Sign1 of `protected` and `payload`, exactly as given, signed by `signer` (raw r‖s) over a Sig_structure this
-    /// fixture builds itself, so a minted attestation does not depend on the code under test.
+    /// A COSE_Sign1 of `protected` and `payload`, exactly as given, with the signature `sign` makes over a Sig_structure
+    /// this fixture builds itself, so a minted attestation does not depend on the code under test.
+    static func sign1(protected: Data, payload: Data, unprotected: TestCBOR = .map([]), tag: UInt64? = 18,
+                      sign: (Data) -> Data) -> Data {
+        let toSign = TestCBOR.array([.text("Signature1"), .bytes(Array(protected)), .bytes([]), .bytes(Array(payload))]).data
+        let body = TestCBOR.array([.bytes(Array(protected)), unprotected, .bytes(Array(payload)), .bytes(Array(sign(toSign)))])
+        return (tag.map { TestCBOR.tag($0, body) } ?? body).data
+    }
+
+    /// `sign1` with an ES256 signature (raw r‖s) by `signer`.
     static func signAttestation(protected: Data, payload: Data, unprotected: TestCBOR = .map([]), tag: UInt64? = 18,
                                 signer: P256.Signing.PrivateKey = idpPrivateKey) -> Data {
-        let toSign = TestCBOR.array([.text("Signature1"), .bytes(Array(protected)), .bytes([]), .bytes(Array(payload))]).data
-        let signature = (try! signer.signature(for: toSign)).rawRepresentation
-        let body = TestCBOR.array([.bytes(Array(protected)), unprotected, .bytes(Array(payload)), .bytes(Array(signature))])
-        return (tag.map { TestCBOR.tag($0, body) } ?? body).data
+        sign1(protected: protected, payload: payload, unprotected: unprotected, tag: tag) { toSign in
+            (try! signer.signature(for: toSign)).rawRepresentation
+        }
     }
 
     /// An attestation whose protected header carries the given labels in the order 1, 2, 3, 4 (a nil one is left out). The
@@ -230,21 +292,33 @@ enum KeyLookupFailure: Error, Sendable, Equatable {
 
 /// An `IdentityKeyLookup` that answers from a fixed map, or throws `error` when one is given, and records each kid asked for.
 actor StaticKeys: IdentityKeyLookup {
-    private let keys: [Data: P256.Signing.PublicKey]
+    private let keys: [Data: IdentityKey]
     private let error: (any Error & Sendable)?
     private(set) var requests: [Data] = []
 
-    init(_ keys: [Data: P256.Signing.PublicKey], throwing error: (any Error & Sendable)? = nil) {
+    init(_ keys: [Data: IdentityKey], throwing error: (any Error & Sendable)? = nil) {
         self.keys = keys
         self.error = error
     }
 
     /// The golden kid's IdP key, `0x42`.
-    static func golden() -> StaticKeys { StaticKeys([CatalogV2Fixture.goldenKID: CatalogV2Fixture.idpPublicKey]) }
+    static func golden() -> StaticKeys { StaticKeys([CatalogV2Fixture.goldenKID: CatalogV2Fixture.idpKey]) }
 
-    func key(for keyID: Data) async throws -> P256.Signing.PublicKey? {
+    func key(for keyID: Data) async throws -> IdentityKey? {
         requests.append(keyID)
         if let error { throw error }
         return keys[keyID]
+    }
+}
+
+extension IdentityKey {
+    /// The P-256 key of an ES256 entry, or nil.
+    var es256: P256.Signing.PublicKey? {
+        if case .es256(let key) = self { key } else { nil }
+    }
+
+    /// The raw public key of an ML-DSA-87 entry, or nil.
+    var mlDSA87: Data? {
+        if case .mlDSA87(let key) = self { key.rawRepresentation } else { nil }
     }
 }
