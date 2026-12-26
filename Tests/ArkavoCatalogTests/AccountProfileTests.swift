@@ -63,7 +63,17 @@ struct AccountProfileTests {
     // MARK: Descriptions
 
     @Test func descriptionsThatAreKept() throws {
-        for text in [String(repeating: "a", count: 1_000), String(repeating: "é", count: 500), "  spaced \n", "\n.", "a\u{2028}b"] {
+        let texts = [
+            String(repeating: "a", count: 1_000), String(repeating: "é", count: 500), "  spaced \n", "\n.", "a\u{2028}b",
+            // Default-ignorable characters among ones that can be seen: directional marks, a non-joiner in Persian and in
+            // Devanagari, a soft hyphen, and emoji made with a joiner, a variation selector and tags.
+            "\u{5E9}\u{5DC} \u{200F}(1)\u{200E} \u{645}\u{61C}", "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}",
+            "\u{915}\u{94D}\u{200C}\u{937}", "co\u{AD}op", "\u{1F469}\u{200D}\u{1F3A4}", "\u{2764}\u{FE0F}",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+            // Next to the ranges of bidirectional controls.
+            "a\u{2029}b\u{202F}c", "a\u{2065}b\u{206A}c",
+        ]
+        for text in texts {
             let read = try Self.decode(AccountProfile(description: text).encoded())
             #expect(read.profile.description?.utf8.elementsEqual(text.utf8) == true)
             #expect(read.issues.isEmpty)
@@ -71,7 +81,7 @@ struct AccountProfileTests {
     }
 
     @Test func descriptionsThatAreDropped() throws {
-        let cases: [(String, ProfileDescriptionError)] = [
+        var cases: [(String, ProfileDescriptionError)] = [
             ("7", .notText), ("null", .notText), (#"["a"]"#, .notText),
             ("\"\(String(repeating: "a", count: 1_001))\"", .tooLong),
             ("\"\(String(repeating: "é", count: 501))\"", .tooLong),
@@ -79,7 +89,19 @@ struct AccountProfileTests {
             (#""a\u001b[31m""#, .controlCharacter), (#""\u007f""#, .controlCharacter), (#""a\u0085b""#, .controlCharacter),
             (#""\u009f""#, .controlCharacter),
             (#""""#, .blank), (#""  \n ""#, .blank), (#""\u00a0\u3000""#, .blank),
+            (#"" \u200b\n\u2060 ""#, .blank), (#""\udb40\udc67\udb40\udc7f""#, .blank),
         ]
+        // Default-ignorable characters with nothing to see: zero-width, joiners, marks, a soft hyphen, fillers, variation
+        // selectors.
+        for scalar in [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x200E, 0x200F, 0x061C, 0x00AD, 0x034F, 0x180E, 0x115F, 0x3164,
+                       0xFFA0, 0xFE0E, 0xFE0F] {
+            cases.append(("\"\(Self.escaped(scalar))\"", .blank))
+        }
+        // Bidirectional controls, with text around them or alone.
+        for scalar in Array(0x202A...0x202E) + Array(0x2066...0x2069) {
+            cases.append(("\"abc\(Self.escaped(scalar))def\"", .controlCharacter))
+            cases.append(("\"\(Self.escaped(scalar))\"", .controlCharacter))
+        }
         for (value, error) in cases {
             let read = try Self.decode(#"{"description":\#(value),"photo":\#(Self.image(Self.photoFile))}"#)
             #expect(read.issues == [.description(error)], "\(value)")
@@ -88,6 +110,12 @@ struct AccountProfileTests {
             // Dropped, so not written again.
             #expect(try StrictJSON.parse(read.profile.encoded())?.object?["description"] == nil)
         }
+    }
+
+    /// The scalar as a JSON escape of four digits.
+    static func escaped(_ scalar: Int) -> String {
+        let digits = String(scalar, radix: 16)
+        return "\\u" + String(repeating: "0", count: 4 - digits.count) + digits
     }
 
     // MARK: Images
@@ -221,6 +249,10 @@ struct AccountProfileTests {
             #expect(read.issues == [issue], "\(list)")
             #expect(issue.isKept)
             #expect(read.profile.value == nil)
+            // A caller that doesn't ask why sees nothing of it.
+            #expect(read.profile.value?.description == nil)
+            #expect(read.profile.value?.photo.image == nil)
+            #expect(read.profile.value?.banner.image == nil)
             guard case .unsupported(let profile) = read.profile else {
                 Issue.record("\(list) is not unsupported")
                 continue

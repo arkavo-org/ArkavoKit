@@ -16,6 +16,8 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
     case malformedJPEG
     /// Not one 8-bit baseline, extended sequential or progressive Huffman frame of 1 or 3 components.
     case unsupportedFrame
+    /// More than 100 scans, each of which can cost a decoder a pass over the whole picture.
+    case tooManyScans
     /// It carries more than the picture: a segment off the allow-list (Exif, XMP, IPTC, a color profile, a thumbnail, a
     /// comment, …) or bytes after its end. `EmbeddedImage.removingMetadata(fromJPEG:)` removes both.
     case metadata
@@ -28,7 +30,8 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
 ///
 /// An `EmbeddedImage` is always a JPEG that passed these checks, so its size and its freedom from metadata can be relied
 /// on.
-/// - One 8-bit frame of 1 or 3 components: baseline, extended sequential or progressive, Huffman-coded.
+/// - One 8-bit frame of 1 or 3 components: baseline, extended sequential or progressive, Huffman-coded, in at most 100
+///   scans.
 /// - No segment that can say where, when, by whom or with what a picture was made, or show what was cropped from it.
 ///   Application segments are allowed by list: APP0 `JFIF` of exactly 14 bytes with a 0 by 0 thumbnail, and APP14 `Adobe`
 ///   of exactly 12. Every other one, `JFXX` and APP2 color profiles included, and every comment is refused wherever it

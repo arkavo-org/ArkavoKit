@@ -122,6 +122,9 @@ struct CatalogVectorTests {
             "profile with fields that are left out": [
                 .profile(.description(.blank)), .profile(.photo(.metadata)), .profile(.banner(.encoding)),
             ],
+            "profile description with a bidirectional override": [.profile(.description(.controlCharacter))],
+            "profile description of invisible characters": [.profile(.description(.blank))],
+            "profile photo of 101 scans": [.profile(.photo(.tooManyScans))],
             "profile photo with a color profile": [.profile(.photo(.metadata))],
             "profile photo with a JFIF thumbnail": [.profile(.photo(.metadata))],
             "profile photo with a byte after its JFIF header": [.profile(.photo(.metadata))],

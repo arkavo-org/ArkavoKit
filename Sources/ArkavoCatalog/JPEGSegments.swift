@@ -9,6 +9,8 @@ import Foundation
 /// - `.unsupportedFrame`: anything but one 8-bit frame of 1 or 3 components, baseline, extended sequential or
 ///   progressive with Huffman coding (SOF0, SOF1, SOF2). Arithmetic-coded, lossless and hierarchical frames, a second
 ///   frame, and a DNL segment, which can change the frame's height, are refused.
+/// - `.tooManyScans`: more than `maxScans`. A progressive decoder may go over the whole picture once for each scan, and a
+///   scan can take as little as 10 bytes, so the limit on the file's size doesn't bound that work.
 /// - `.malformedJPEG`: a segment that runs past the end, a missing frame, scan or EOI, a zero width or height, or a
 ///   marker that has no place there.
 ///
@@ -22,6 +24,9 @@ import Foundation
 ///
 /// A restart interval (DRI) and restart markers are allowed, and are not checked against each other.
 struct JPEGSegments {
+    /// About ten times what a progressive encoder usually writes for a color picture.
+    static let maxScans = 100
+
     let width: Int
     let height: Int
     /// The segments off the allow-list, in order.
@@ -39,7 +44,7 @@ struct JPEGSegments {
     init(_ bytes: [UInt8]) throws(EmbeddedImageError) {
         guard bytes.starts(with: [0xFF, 0xD8]) else { throw .notJPEG }
         var frame: Frame?
-        var hasScan = false
+        var scans = 0
         var index = 2
         while true {
             let start = index
@@ -63,7 +68,8 @@ struct JPEGSegments {
             case 0xDA:
                 guard let frame, let components = payload.first.map(Int.init), (1...frame.components).contains(components),
                       payload.count == 4 + 2 * components else { throw .malformedJPEG }
-                hasScan = true
+                scans += 1
+                guard scans <= Self.maxScans else { throw .tooManyScans }
                 guard Self.skipScan(in: bytes, from: &index) else { throw .malformedJPEG }
             case 0xE0...0xEF, 0xFE:
                 if !Self.isAllowed(marker, payload) {
@@ -72,7 +78,7 @@ struct JPEGSegments {
             default: throw .malformedJPEG
             }
         }
-        guard let frame, hasScan else { throw .malformedJPEG }
+        guard let frame, scans > 0 else { throw .malformedJPEG }
         width = frame.width
         height = frame.height
         end = index

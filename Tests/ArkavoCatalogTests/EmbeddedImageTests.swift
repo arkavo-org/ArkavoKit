@@ -99,6 +99,24 @@ struct EmbeddedImageTests {
         #expect(Self.error(Fixture.jpeg(afterScan: [Fixture.segment(0xDC, [0xFF, 0xFF])])) == .unsupportedFrame)
     }
 
+    /// The first scan is the fixture's own.
+    @Test(arguments: [0xC0, 0xC2] as [UInt8])
+    func aFileHasAtMost100Scans(_ marker: UInt8) {
+        let scan = Fixture.scanHeader(components: 1) + [0x55]
+        func file(_ scans: Int) -> Data {
+            Fixture.jpeg(512, 512, frame: Fixture.frame(512, 512, marker: marker), afterScan: Array(repeating: scan, count: scans - 1))
+        }
+        for scans in [1, 10, 100] {
+            #expect(Self.error(file(scans)) == nil)
+        }
+        // The larger file is within every other limit of a photo.
+        #expect(file(10_869).count <= AccountProfile.photoLimits.maxBytes)
+        for scans in [101, 10_869] {
+            #expect(Self.error(file(scans)) == .tooManyScans)
+            #expect(throws: EmbeddedImageError.tooManyScans) { try EmbeddedImage.removingMetadata(fromJPEG: file(scans)) }
+        }
+    }
+
     /// Everything off the allow-list, wherever it stands: every APPn number, look-alikes of the allowed ones, thumbnails,
     /// color profiles, comments and bytes after EOI.
     static let notAllowed: [(String, Data)] = {

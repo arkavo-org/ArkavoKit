@@ -5,9 +5,10 @@ public enum ProfileDescriptionError: Error, Sendable, Equatable {
     case notText
     /// More than `AccountProfile.maxDescriptionBytes`.
     case tooLong
-    /// A control character other than a line feed.
+    /// A control character other than a line feed, or a bidirectional embedding, override or isolate control, which can
+    /// make text read in another order than it is written in.
     case controlCharacter
-    /// Nothing but white space.
+    /// Nothing that can be seen: only white space and default-ignorable characters, such as a zero-width space.
     case blank
 }
 
@@ -81,8 +82,12 @@ public struct UnsupportedProfile: Sendable, Equatable {
 /// protects it: `CreatorCatalog` embeds it under `profile`, and `decode(_:maxBytes:)` and `encoded()` read and write it
 /// alone.
 ///
-/// - `description`: 1–1,000 UTF-8 bytes that are not all white space, with no control character (general category Cc:
-///   C0, DEL and C1) except line feed. It is kept as written, not trimmed.
+/// - `description`: at most 1,000 UTF-8 bytes, kept as written, not trimmed.
+///   - No control character (general category Cc: C0, DEL and C1) except line feed, and no bidirectional embedding,
+///     override or isolate control (U+202A–U+202E, U+2066–U+2069). The marks U+200E, U+200F and U+061C, which open no span
+///     and which right-to-left text needs, are allowed.
+///   - At least one character that is neither white space (White_Space) nor default-ignorable
+///     (Default_Ignorable_Code_Point: zero-width characters, variation selectors, tags, fillers, …).
 /// - `photo`: an `EmbeddedImage`, square, at most 512 by 512 pixels and 131,072 bytes.
 /// - `banner`: an `EmbeddedImage` of at most 1,500 by 500 pixels and 262,144 bytes.
 /// - `critical`: an array of the profile's other keys that a reader must understand, each named once.
@@ -129,10 +134,17 @@ public struct AccountProfile: Sendable, Equatable {
     /// Checks a description before it is set, by the rules above.
     public static func check(description: String) throws(ProfileDescriptionError) {
         guard description.utf8.count <= maxDescriptionBytes else { throw .tooLong }
-        guard description.unicodeScalars.allSatisfy({ $0 == "\n" || $0.properties.generalCategory != .control }) else {
-            throw .controlCharacter
+        guard description.unicodeScalars.allSatisfy({ $0 == "\n" || !isControl($0) }) else { throw .controlCharacter }
+        guard description.unicodeScalars.contains(where: {
+            !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+        }) else { throw .blank }
+    }
+
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x202A...0x202E, 0x2066...0x2069: true
+        default: scalar.properties.generalCategory == .control
         }
-        guard description.unicodeScalars.contains(where: { !$0.properties.isWhitespace }) else { throw .blank }
     }
 
     // MARK: - Encoding

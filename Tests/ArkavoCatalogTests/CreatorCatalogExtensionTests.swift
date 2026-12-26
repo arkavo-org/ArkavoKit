@@ -262,6 +262,10 @@ struct CreatorCatalogExtensionTests {
         let other = String(decoding: Self.document(#""later":1,"critical":["later"]"#), as: UTF8.self)
             .replacingOccurrences(of: "catalog/2", with: "catalog/3")
         #expect(Self.error(Data(other.utf8)) == .schema)
+        // The reader that also checks the owner passes it on as it is, so an app can tell it from every other fault.
+        #expect(throws: CatalogDocumentError.invalid(.unsupportedCritical(0))) {
+            try CreatorCatalog.decode(Self.document(#""later":1,"critical":["later"]"#), owner: Self.owner)
+        }
     }
 
     @Test func criticalIsAListOfTheDocumentsOtherKeys() {
