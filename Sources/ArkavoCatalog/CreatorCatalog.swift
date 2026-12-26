@@ -1,12 +1,39 @@
 import CryptoKit
 import Foundation
 
-/// Why bytes are not an `arkavo.creator-catalog/2` document. An entry's error carries its position in `entries`.
+/// Why bytes are not an `arkavo.creator-catalog/2` document, or a catalog can't be written as one. An entry's error
+/// carries its position in `entries`.
+///
+/// `critical`, `unsupportedCritical`, `profile`, `unsupportedProfile` and `profileTooDeep` came with the profile, and
+/// `keys` no longer covers a key that is unknown: a `switch` written before them needs a case for each, or a `default`.
 public enum CreatorCatalogError: Error, Sendable, Equatable {
+    /// `tooLarge`: more than `CreatorCatalog.maxDocumentBytes` to read, or `maxEncodedBytes` to write. `keys`: `schema`,
+    /// `owner` or `entries` is missing.
     case tooLarge, malformed, keys, schema, owner, entries, tooManyEntries
     case entryKeys(Int), contentID(Int), duplicateContentID(Int), version(Int), payloadHash(Int), payloadSize(Int)
     /// `metadata` is not canonical base64url of 1–65,536 bytes.
     case metadata(Int)
+    /// `critical` is not a list of different keys that the document has, besides `schema`, `owner`, `entries` and
+    /// `critical`.
+    case critical
+    /// The document can't be read without understanding the key at this position in `critical`, which this version doesn't
+    /// know.
+    case unsupportedCritical(Int)
+    /// The profile has a field a reader would drop. Only writing throws it; reading a document lists it in
+    /// `CreatorCatalog.issues`.
+    case profile(AccountProfileIssue)
+    /// The catalog has a profile this version can't read, which `setProfile(_:)` doesn't replace.
+    case unsupportedProfile
+    /// `setProfile(_:)` was given a profile of more than `AccountProfile.maxDepth` levels, which the document has no room
+    /// for. It is a guard: `AccountProfile` neither reads nor makes such a profile.
+    case profileTooDeep
+}
+
+/// What a reader found wrong with an optional part of a `/2` document. It never costs the catalog.
+public enum CreatorCatalogIssue: Sendable, Equatable {
+    /// `profile` is not an object, so the catalog has no profile and `profile` is not written again.
+    case profileNotAnObject
+    case profile(AccountProfileIssue)
 }
 
 /// Why a fetched catalog is not the one a verified pointer names. `CatalogEnvelope.verify` checks the envelope's bytes
@@ -28,22 +55,54 @@ public enum CatalogDocumentError: Error, Sendable, Equatable {
 /// sends the entries, without their metadata, in the clear as `index` (`encodedIndex()`), which the node checks and never
 /// serves. The node doesn't check the metadata; Creator does, with `CatalogPublicationCheck`.
 ///
-/// - One strict UTF-8 JSON object (`StrictJSON`: no byte-order mark, nothing after it, no repeated key) of at most
-///   4,194,304 bytes, with exactly `schema`, `owner` and `entries`.
+/// - One strict UTF-8 JSON object (`StrictJSON`: no byte-order mark, nothing after it, no repeated key at any depth, at
+///   most 32 levels) of at most 4,194,304 bytes, with `schema`, `owner` and `entries`.
 /// - At most 1,000 entries, each with exactly `contentID` (unique), `version`, `payloadHash`, `payloadSize` and
 ///   `metadata`, the metadata ZTDF's bytes in canonical unpadded base64url (`Base64URL`), 1–65,536 bytes decoded.
 ///   Integers are JSON integers: no sign, fraction, exponent or leading zero.
+/// - `critical`, optional: an array of the document's other keys that a reader must understand, each named once. A reader
+///   that doesn't know one of them refuses the document (`.unsupportedCritical`). It is about the document's own keys: a
+///   profile has its own `critical`, which never refuses the document.
+/// - Any other key, optional: a reader that doesn't know it ignores it, and keeps its value when it writes the document
+///   again (`unknownKeys`). So a later version can add a key that older readers skip, or one that stops them.
 ///
-/// Any broken rule refuses the whole document; nothing is repaired or skipped. `encoded()` runs the same checks on what
-/// it writes, so it never produces a document the node or a reader refuses.
+/// Any broken rule above refuses the whole document; nothing is repaired or skipped. The one optional key this version
+/// knows is different:
+/// - `profile`: the owner's `AccountProfile`. What is wrong with it never refuses the document, whether or not `critical`
+///   names it: a `profile` that is not an object is no profile, a field that breaks its rules is left out, a profile that
+///   can't be read because of its own `critical` is kept and not shown, and `issues` lists each.
+///
+/// **A document with any key but the three required ones is refused whole by readers from before `critical`**, which then
+/// show no catalog. An app writes a profile only once no such reader is in use.
+///
+/// `encoded()` runs the same checks on what it writes, and refuses a profile a reader would drop a field of, so it never
+/// produces a document the node or a reader refuses or reads differently.
 public struct CreatorCatalog: Sendable, Equatable {
     public static let schema = "arkavo.creator-catalog/2"
+    /// The largest document a reader takes: no envelope can hold more (`CatalogEnvelope.maxBytes`).
     public static let maxDocumentBytes = 4_194_304
+    /// The largest document `encoded()` writes: 4,177,920 bytes, `maxDocumentBytes` less 16,384 for the ZTDF around it,
+    /// whose manifest and archive headers take about 3,600 with one ML-KEM-1024 key access object. Versions before the
+    /// profile wrote up to `maxDocumentBytes`, which no envelope could then hold.
+    ///
+    /// The entries, the profile and any unknown keys share it, so what is left is `maxEncodedBytes - encodedSize`. A
+    /// profile takes `AccountProfile.encodedSize` and 11 bytes for its key: 525,399 with every field at its limit. How many
+    /// entries fit depends on their metadata TDFs. Measured with one ML-KEM-1024 key access object, a title of 40
+    /// characters and a contentID of 36; the size of a TDF varies by some tens of bytes from one sealing to the next:
+    ///
+    /// | Attributes of the recording | Metadata TDF, bytes | Entry, bytes | Entries, no profile | Entries, full profile |
+    /// | --: | --: | --: | --: | --: |
+    /// | 1 | 3,828 | 5,288 | 790 | 690 |
+    /// | 3 | 4,141 | 5,706 | 732 | 640 |
+    /// | 32 | 8,726 | 11,819 | 353 | 309 |
+    public static let maxEncodedBytes = maxDocumentBytes - 16_384
     public static let maxEntries = 1_000
     /// The viewer's limit on a metadata TDF.
     public static let maxMetadataSize = 65_536
 
-    private static let documentKeys: Set<StrictJSON.Key> = ["schema", "owner", "entries"]
+    private static let requiredKeys: Set<StrictJSON.Key> = ["schema", "owner", "entries"]
+    /// The optional keys this version understands, which `critical` may name.
+    private static let extensionKeys: Set<StrictJSON.Key> = ["profile"]
     private static let entryKeys: Set<StrictJSON.Key> = ["contentID", "version", "payloadHash", "payloadSize", "metadata"]
     private static let indexKeys: Set<StrictJSON.Key> = ["contentID", "version", "payloadHash", "payloadSize"]
 
@@ -68,15 +127,43 @@ public struct CreatorCatalog: Sendable, Equatable {
             self.payloadSize = payloadSize
             self.metadata = metadata
         }
+
+        fileprivate var json: CanonicalJSON {
+            CanonicalJSON(.object([
+                "contentID": .string(contentID),
+                "version": .number(String(version)),
+                "payloadHash": .string(payloadHash),
+                "payloadSize": .number(String(payloadSize)),
+                "metadata": .string(Base64URL.encode(metadata)),
+            ]))
+        }
     }
 
     public let owner: String
     /// Ordered by `contentID`. Order carries no meaning in the format.
     public private(set) var entries: [Entry]
+    /// What the owner says about their account. `setProfile(_:)` changes it.
+    public private(set) var profile: AccountProfileField = .absent {
+        didSet { if profile == .absent { critical.remove("profile") } }
+    }
+    /// What reading the document left out or could not show. It describes the bytes that were read: changing the catalog
+    /// doesn't change it, it is empty for a catalog that was not decoded, and it is not part of equality.
+    public private(set) var issues: [CreatorCatalogIssue] = []
+    private var unknown: UnknownMembers = [:]
+    private var critical = CriticalKeys()
+
+    /// The document's keys this version doesn't know, kept when it is written.
+    public var unknownKeys: [String] { unknown.names }
 
     public init(owner: String, entries: [Entry] = []) {
         self.owner = owner
         self.entries = entries.sorted { Self.precedes($0.contentID, $1.contentID) }
+    }
+
+    /// The same document. `issues` don't count, since a document written without what they name is the same catalog.
+    public static func == (lhs: CreatorCatalog, rhs: CreatorCatalog) -> Bool {
+        lhs.owner == rhs.owner && lhs.entries == rhs.entries && lhs.profile == rhs.profile
+            && lhs.unknown == rhs.unknown && lhs.critical == rhs.critical
     }
 
     // MARK: - Changes
@@ -110,31 +197,98 @@ public struct CreatorCatalog: Sendable, Equatable {
         return entries.count != countBefore
     }
 
+    /// Sets the profile, or removes it when `profile` is nil. To change one, take `profile.value`, change its fields and set
+    /// it again, which keeps what this version doesn't know of it; a new `AccountProfile` replaces everything.
+    ///
+    /// **Readers from before `critical` refuse a whole document that carries a profile**, and show none of its entries. An
+    /// app sets one, even an empty one, only once no such reader is in use. Nothing in this package sets one by itself.
+    ///
+    /// It throws, and changes nothing:
+    /// - `.unsupportedProfile` while the catalog has a profile this version can't read: a later version wrote it, and
+    ///   replacing or removing it loses what it says. Whoever means to calls `discardUnsupportedProfile()` first.
+    /// - `.profileTooDeep` for a profile the document has no room for.
+    ///
+    /// A field that breaks its rules is found when the catalog is encoded.
+    public mutating func setProfile(_ profile: AccountProfile?) throws(CreatorCatalogError) {
+        if case .unsupported = self.profile { throw .unsupportedProfile }
+        if let profile, StrictJSON.parse(Data(profile.json.bytes), maxDepth: AccountProfile.maxDepth) == nil {
+            throw .profileTooDeep
+        }
+        self.profile = profile.map(AccountProfileField.profile) ?? .absent
+    }
+
+    /// Removes a profile this version can't read, for good. Ask the owner first. Any other profile stays.
+    public mutating func discardUnsupportedProfile() {
+        if case .unsupported = profile { profile = .absent }
+    }
+
     // MARK: - Encoding
 
     /// The document bytes: sorted keys and unescaped slashes. It throws, rather than produce a document the format
-    /// refuses, the error `decode` would give those bytes.
+    /// refuses, the error `decode` would give those bytes; `.profile` for a profile field a reader would drop; and
+    /// `.tooLarge` over `maxEncodedBytes`.
     public func encoded() throws(CreatorCatalogError) -> Data {
-        guard entries.count <= Self.maxEntries else { throw .tooManyEntries }
-        let document = Document(schema: Self.schema, owner: owner, entries: entries.map(EncodedEntry.init))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(document) else { throw .malformed }
-        _ = try Self.decode(data)
+        let data = try checkedDocument()
+        guard data.count <= Self.maxEncodedBytes else { throw .tooLarge }
         return data
+    }
+
+    /// The bytes of the document `encoded()` writes, whether or not it is valid or fits `maxEncodedBytes`.
+    public var encodedSize: Int { json.bytes.count }
+
+    /// The document bytes, once a reader reads this catalog back from them. A document that was read always passes, also
+    /// one larger than `maxEncodedBytes`.
+    private func checkedDocument() throws(CreatorCatalogError) -> Data {
+        guard entries.count <= Self.maxEntries else { throw .tooManyEntries }
+        let data = Data(json.bytes)
+        let read = try Self.decode(data)
+        for case .profile(let issue) in read.issues where !issue.isKept { throw .profile(issue) }
+        guard read == self else { throw .malformed }
+        return data
+    }
+
+    private var json: CanonicalJSON {
+        var members = unknown
+        members["schema"] = CanonicalJSON(.string(Self.schema))
+        members["owner"] = CanonicalJSON(.string(owner))
+        members["entries"] = CanonicalJSON(array: entries.map(\.json))
+        members["profile"] = profile.json
+        members[CriticalKeys.key] = critical.json
+        return CanonicalJSON(object: members)
     }
 
     // MARK: - Decoding
 
-    /// Decodes a document, accepting only one that follows the format.
+    /// Decodes a document, accepting only one that follows the format. What is wrong with its `profile` is in `issues`.
     public static func decode(_ data: Data) throws(CreatorCatalogError) -> CreatorCatalog {
         guard data.count <= maxDocumentBytes else { throw .tooLarge }
         guard let root = StrictJSON.parse(data)?.object else { throw .malformed }
-        guard Set(root.keys) == documentKeys else { throw .keys }
+        guard requiredKeys.isSubset(of: root.keys) else { throw .keys }
         guard root["schema"] == .string(schema) else { throw .schema }
+        let critical: CriticalKeys
+        do throws(CriticalKeys.Fault) {
+            critical = try CriticalKeys(root, understood: extensionKeys, required: requiredKeys)
+        } catch {
+            switch error {
+            case .malformed: throw .critical
+            case .unknown(let index): throw .unsupportedCritical(index)
+            }
+        }
         guard let owner = root["owner"]?.string, CatalogField.isValidSubject(owner) else { throw .owner }
         guard let items = root["entries"]?.array else { throw .entries }
-        return CreatorCatalog(owner: owner, entries: try entries(items))
+        var catalog = CreatorCatalog(owner: owner, entries: try entries(items))
+        catalog.unknown = UnknownMembers(root, except: requiredKeys.union(extensionKeys).union([CriticalKeys.key]))
+        catalog.critical = critical
+        // Last, since no profile takes its key out of `critical`.
+        if let object = root["profile"]?.object {
+            let (profile, issues) = AccountProfile.decode(object)
+            catalog.profile = profile
+            catalog.issues = issues.map(CreatorCatalogIssue.profile)
+        } else {
+            catalog.profile = .absent
+            catalog.issues = root["profile"] == nil ? [] : [.profileNotAnObject]
+        }
+        return catalog
     }
 
     /// The document's entries: at most 1,000, each valid, with unique contentIDs.
@@ -201,9 +355,11 @@ public struct CreatorCatalog: Sendable, Equatable {
     /// `indexHash`). So the passkey covers the entries the node checks, whatever key and entry order `encodedIndex()`
     /// writes them in. The metadata is not covered. It is SHA-256, while `catalogHash` and `payloadHash` are BLAKE3.
     ///
-    /// It throws the error the document's encoding would, so it never hashes entries the node refuses.
+    /// It covers `entries` alone: a profile and unknown keys don't change it. It throws the error the document's encoding
+    /// would, so it never hashes entries the node refuses, except that a reader may ask it of any document it could read,
+    /// also one larger than `maxEncodedBytes`.
     public func canonicalIndexHash() throws(CreatorCatalogError) -> String {
-        _ = try encoded()
+        _ = try checkedDocument()
         return Self.indexHash(entries.map(IndexEntry.init))
     }
 
@@ -294,29 +450,5 @@ public struct CreatorCatalog: Sendable, Equatable {
     /// contentIDs are ASCII, so byte order is the order the node and every reader see.
     private static func precedes(_ lhs: String, _ rhs: String) -> Bool {
         lhs.utf8.lexicographicallyPrecedes(rhs.utf8)
-    }
-
-    // MARK: - Wire types
-
-    private struct Document: Encodable {
-        let schema: String
-        let owner: String
-        let entries: [EncodedEntry]
-    }
-
-    private struct EncodedEntry: Encodable {
-        let contentID: String
-        let version: UInt64
-        let payloadHash: String
-        let payloadSize: UInt64
-        let metadata: String
-
-        init(_ entry: Entry) {
-            contentID = entry.contentID
-            version = entry.version
-            payloadHash = entry.payloadHash
-            payloadSize = entry.payloadSize
-            metadata = Base64URL.encode(entry.metadata)
-        }
     }
 }

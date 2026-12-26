@@ -1,9 +1,11 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import ArkavoCatalog
 
 /// The shared vectors in `Vectors/catalog-vectors.json`: each document, index, metadata payload and pointer must decode
-/// exactly when it is marked valid. The node runs the index and pointer vectors against its own parser, so the two agree.
+/// exactly when it is marked valid, a profile must be shown exactly as far as its vector expects, and what is written again
+/// must hold everything the vector says. The node runs the index and pointer vectors against its own parser, so the two agree.
 struct CatalogVectorTests {
     struct Vector: Decodable, CustomTestStringConvertible {
         let kind: String
@@ -13,9 +15,31 @@ struct CatalogVectorTests {
         let base64: String?
         /// On an `index` vector: the lowercase hex SHA-256 of its canonical form, which a `/2` pointer signs.
         let indexHash: String?
+        /// On a valid `document` vector with a key beyond the required three: what a reader does with it.
+        let expect: Expectation?
 
         var bytes: Data { text.map { Data($0.utf8) } ?? Data(base64Encoded: base64 ?? "") ?? Data() }
         var testDescription: String { "\(kind): \(name)" }
+    }
+
+    /// What becomes of a profile, or of one of its fields, in a reader that writes the document again.
+    enum State: String, Decodable {
+        /// Not in the document.
+        case absent
+        case shown
+        /// Not shown, and written again unchanged.
+        case kept
+        /// Neither shown nor written again.
+        case dropped
+    }
+
+    struct Expectation: Decodable {
+        let profile: State
+        let description: State
+        let photo: State
+        let banner: State
+        /// The document as it is written again.
+        let written: String
     }
 
     struct File: Decodable {
@@ -109,6 +133,112 @@ struct CatalogVectorTests {
             == ["indexHash: empty", "indexHash: two, given out of order", "indexHash: byte order"])
     }
 
+    /// Every valid document with a key beyond the required three says what a reader does with it, and no other vector does.
+    @Test func everyVectorOfAnExtendedDocumentSaysWhatAReaderDoes() {
+        for vector in Self.vectors {
+            let isExtended = vector.kind == "document" && vector.valid && StrictJSON.parse(vector.bytes)?.object?.count != 3
+            #expect((vector.expect != nil) == isExtended, "\(vector.name)")
+        }
+        let expected = Self.vectors.compactMap(\.expect)
+        #expect(Set(expected.map(\.profile)) == [.absent, .shown, .kept, .dropped])
+        #expect(Set(expected.map(\.description)) == [.absent, .shown, .kept, .dropped])
+        #expect(Set(expected.map(\.photo)) == [.absent, .shown, .kept, .dropped])
+        #expect(Set(expected.map(\.banner)) == [.absent, .shown, .kept, .dropped])
+    }
+
+    @Test(arguments: vectors.filter { $0.expect != nil })
+    func aReaderShowsAndKeepsExactlyWhatTheVectorSays(_ vector: Vector) throws {
+        let expect = try #require(vector.expect)
+        let value = StrictJSON.parse(vector.bytes)?.object?["profile"]
+        let catalog = try CreatorCatalog.decode(vector.bytes)
+        let document = try catalog.encoded()
+        #expect(String(decoding: document, as: UTF8.self) == expect.written)
+        let written = StrictJSON.parse(document)?.object?["profile"]
+        let profile = catalog.profile.value
+        /// From what the document has, what an app may show, and what is written again.
+        func state(_ key: StrictJSON.Key, isShown: Bool) -> State {
+            guard let member = value?.object?[key] else { return .absent }
+            guard let again = written?.object?[key] else {
+                #expect(!isShown)
+                return .dropped
+            }
+            #expect(again == member)
+            return isShown ? .shown : .kept
+        }
+        let description = state("description", isShown: profile?.description != nil)
+        let photo = state("photo", isShown: profile?.photo.image != nil)
+        let banner = state("banner", isShown: profile?.banner.image != nil)
+        #expect(description == expect.description)
+        #expect(photo == expect.photo)
+        #expect(banner == expect.banner)
+        switch catalog.profile {
+        case .profile: #expect(expect.profile == .shown)
+        case .unsupported:
+            #expect(expect.profile == .kept)
+            #expect(written == value)
+        case .absent:
+            #expect(expect.profile == (value == nil ? .absent : .dropped))
+            #expect(written == nil)
+        }
+        // What is shown is what the document says.
+        if let text = profile?.description { #expect(value?.object?["description"] == .string(text)) }
+        for (key, image) in [("photo", profile?.photo.image), ("banner", profile?.banner.image)] as [(StrictJSON.Key, EmbeddedImage?)] {
+            guard let image else { continue }
+            #expect(value?.object?[key]?.object?["data"] == .string(Base64URL.encode(image.data)))
+            #expect(CGImageSourceCreateWithData(image.data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width
+                == image.width)
+        }
+    }
+
+    /// Why each field that is not shown is not: the issues of the document vectors that have any.
+    @Test func theDocumentVectorsHaveTheseIssues() {
+        var issues: [String: [CreatorCatalogIssue]] = [:]
+        for vector in Self.vectors where vector.kind == "document" {
+            guard let catalog = try? CreatorCatalog.decode(vector.bytes), !catalog.issues.isEmpty else { continue }
+            issues[vector.name] = catalog.issues
+        }
+        let photos: [String: EmbeddedImageError] = [
+            "of 513 by 513 pixels": .dimensions, "not square": .notSquare, "without data": .shape, "not an object": .shape,
+            "cut short": .malformedJPEG, "of 101 scans": .tooManyScans, "with a second picture after the first": .malformedJPEG,
+            "with Exif": .metadata, "with a comment": .metadata, "with a color profile": .metadata,
+            "with a JFIF thumbnail": .metadata, "with a byte after its JFIF header": .metadata, "with a JFXX thumbnail": .metadata,
+            "with two JFIF headers": .metadata, "with a byte after its Adobe header": .metadata,
+            "with a Huffman table no scan uses": .metadata, "with bytes after a Huffman table": .malformedJPEG,
+            "with a fill byte": .metadata, "with a byte after its end": .metadata,
+            "without the third component's scan": .malformedJPEG, "without a Huffman table its scan uses": .malformedJPEG,
+            "with a quantization table changed after a scan used it": .malformedJPEG,
+            "with a quantization table repeated after a scan used it": .metadata,
+            "with a quantization table no component uses": .metadata, "with a restart interval no scan uses": .metadata,
+            "of 4 components": .unsupportedFrame, "with two Adobe headers that disagree": .malformedJPEG,
+        ]
+        let descriptions: [String: ProfileDescriptionError] = [
+            "of 1,001 bytes": .tooLong, "with a bidirectional override": .controlCharacter,
+            "with a carriage return": .controlCharacter, "of invisible characters": .blank,
+            "of a braille blank and a private-use character": .blank, "of a noncharacter": .blank, "not text": .notText,
+        ]
+        var expected: [String: [CreatorCatalogIssue]] = [
+            "profile not an object": [.profileNotAnObject],
+            "profile with unknown keys and an unknown image type": [.profile(.photo(.unsupportedType))],
+            "profile with fields that are left out": [
+                .profile(.description(.blank)), .profile(.photo(.metadata)), .profile(.banner(.encoding)),
+            ],
+            "profile with one field that is left out": [.profile(.photo(.metadata))],
+            "profile with an unknown image type and more unknown keys in it": [.profile(.banner(.unsupportedType))],
+            "profile photo, arithmetic-coded": [.profile(.photo(.unsupportedFrame))],
+            "profile banner of 1,501 by 8 pixels": [.profile(.banner(.dimensions))],
+            "profile photo, progressive, with a scan sent twice": [.profile(.photo(.malformedJPEG))],
+            "profile critical names an unknown key": [.profile(.unsupportedCritical(1))],
+            "profile critical names an absent key": [.profile(.critical)],
+            "profile critical names itself": [.profile(.critical)],
+            "profile critical names a key twice": [.profile(.critical)],
+            "profile critical holds a number": [.profile(.critical)],
+            "profile critical not an array": [.profile(.critical)],
+        ]
+        for (name, error) in photos { expected["profile photo \(name)"] = [.profile(.photo(error))] }
+        for (name, error) in descriptions { expected["profile description \(name)"] = [.profile(.description(error))] }
+        #expect(issues == expected)
+    }
+
     /// A pointer or an index entry is a JSON object. The same values as an array, in the schema's key order, are refused,
     /// which a reader that deserializes a struct from a sequence would accept.
     @Test func arrayFormsAreRefused() throws {
@@ -161,7 +291,10 @@ struct CatalogVectorTests {
     func validVectorRoundTrips(_ vector: Vector) throws {
         if vector.kind == "document" {
             let catalog = try CreatorCatalog.decode(vector.bytes)
-            #expect(try CreatorCatalog.decode(catalog.encoded()) == catalog)
+            let again = try CreatorCatalog.decode(catalog.encoded())
+            #expect(again == catalog)
+            // What was left out is not written, so only what is kept without being shown is still an issue.
+            #expect(again.issues == catalog.issues.filter { if case .profile(let issue) = $0 { issue.isKept } else { false } })
         } else {
             let metadata = try CatalogEntryMetadata.decode(vector.bytes)
             #expect(try CatalogEntryMetadata.decode(metadata.encoded()) == metadata)

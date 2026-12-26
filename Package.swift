@@ -168,7 +168,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ArkavoCatalogTests",
-            dependencies: ["ArkavoCatalog", "ZIPFoundation"],
+            dependencies: ["ArkavoCatalog", "OpenTDFKit", "ZIPFoundation"],
             // Read from the source tree, so the node's tests can read the same file.
             exclude: ["Vectors"],
             swiftSettings: sharedSwiftSettings
