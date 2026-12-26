@@ -1,7 +1,7 @@
 import Foundation
 
 /// One JSON value (RFC 8259) parsed strictly: UTF-8 with no byte-order mark, one value and nothing after it, at most
-/// `maxDepth` nested arrays and objects, and no object that repeats a key, since a parser that keeps the first of two
+/// `maxDepth` nested arrays and objects unless the caller allows fewer, and no object that repeats a key, since a parser that keeps the first of two
 /// equal keys and one that keeps the last would read different documents. Keys are compared after their
 /// escapes are decoded. Numbers keep their text, so `1`, `1.0` and `1e0` are different values. It prints and reflects
 /// as a fixed text, so no value reaches a log.
@@ -53,10 +53,10 @@ indirect enum StrictJSON: Equatable, Sendable, CustomStringConvertible, CustomDe
         }
     }
 
-    static func parse(_ data: Data) -> StrictJSON? {
+    static func parse(_ data: Data, maxDepth: Int = maxDepth) -> StrictJSON? {
         let bytes = [UInt8](data)
         guard String(validating: bytes, as: UTF8.self) != nil else { return nil }
-        var parser = Parser(bytes: bytes)
+        var parser = Parser(bytes: bytes, maxDepth: maxDepth)
         guard let value = parser.value(depth: 0) else { return nil }
         parser.skipWhitespace()
         return parser.index == bytes.count ? value : nil
@@ -80,6 +80,7 @@ indirect enum StrictJSON: Equatable, Sendable, CustomStringConvertible, CustomDe
 
     private struct Parser {
         let bytes: [UInt8]
+        let maxDepth: Int
         var index = 0
 
         mutating func skipWhitespace() {
@@ -102,7 +103,7 @@ indirect enum StrictJSON: Equatable, Sendable, CustomStringConvertible, CustomDe
         }
 
         private mutating func object(depth: Int) -> StrictJSON? {
-            guard depth <= StrictJSON.maxDepth else { return nil }
+            guard depth <= maxDepth else { return nil }
             index += 1
             var members: [Key: StrictJSON] = [:]
             skipWhitespace()
@@ -125,7 +126,7 @@ indirect enum StrictJSON: Equatable, Sendable, CustomStringConvertible, CustomDe
         }
 
         private mutating func array(depth: Int) -> StrictJSON? {
-            guard depth <= StrictJSON.maxDepth else { return nil }
+            guard depth <= maxDepth else { return nil }
             index += 1
             var elements: [StrictJSON] = []
             skipWhitespace()

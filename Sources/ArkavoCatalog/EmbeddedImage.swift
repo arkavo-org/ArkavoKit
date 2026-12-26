@@ -12,14 +12,16 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
     case tooManyBytes
     /// The bytes don't start as a JPEG.
     case notJPEG
-    /// The JPEG's segments don't lead from its start to its end.
+    /// The JPEG's segments don't lead from its start to its end, a table is not exactly one or is missing, or its scans
+    /// don't make up one picture: a second one could be hidden behind the first.
     case malformedJPEG
     /// Not one 8-bit baseline, extended sequential or progressive Huffman frame of 1 or 3 components.
     case unsupportedFrame
     /// More than 100 scans, each of which can cost a decoder a pass over the whole picture.
     case tooManyScans
     /// It carries more than the picture: a segment off the allow-list (Exif, XMP, IPTC, a color profile, a thumbnail, a
-    /// comment, …) or bytes after its end. `EmbeddedImage.removingMetadata(fromJPEG:)` removes both.
+    /// comment, …), a table no scan uses, fill bytes between its segments, or bytes after its end.
+    /// `EmbeddedImage.removingMetadata(fromJPEG:)` removes them.
     case metadata
     case dimensions
     case notSquare
@@ -28,17 +30,23 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
 /// An image carried inside a JSON document as `{"type":"image/jpeg","data":"<canonical unpadded base64url>"}`. It
 /// belongs to no one document: `AccountProfile` uses it, and any other format may.
 ///
-/// An `EmbeddedImage` is always a JPEG that passed these checks, so its size and its freedom from metadata can be relied
-/// on.
+/// An `EmbeddedImage` is always a JPEG that passed these checks:
 /// - One 8-bit frame of 1 or 3 components: baseline, extended sequential or progressive, Huffman-coded, in at most 100
 ///   scans.
-/// - No segment that can say where, when, by whom or with what a picture was made, or show what was cropped from it.
-///   Application segments are allowed by list: APP0 `JFIF` of exactly 14 bytes with a 0 by 0 thumbnail, and APP14 `Adobe`
-///   of exactly 12. Every other one, `JFXX` and APP2 color profiles included, and every comment is refused wherever it
-///   stands, as are bytes after the end of the image.
+/// - One picture. The scans send every component, and no part of a coefficient twice: each component is in exactly one scan
+///   of a sequential frame, and the scans of a progressive one follow the rules of successive approximation.
+/// - No segment for anything but the picture. Application segments are allowed by list: one APP0 `JFIF` of exactly 14 bytes
+///   with a 0 by 0 thumbnail, and one APP14 `Adobe` of exactly 12. Every other one, `JFXX` and APP2 color profiles included,
+///   and every comment is refused wherever it stands. The quantization and Huffman tables are well formed and all used, and
+///   no byte stands between segments, before a marker or after the end of the image.
 ///
-/// The checks read the file's segments and never decode a pixel, so **passing them doesn't prove that the image decodes**:
-/// a file whose compressed data is damaged passes too. Whoever shows one must be ready for a decoder that refuses it.
+/// So the size is what the file declares, and no Exif, XMP, IPTC, color profile, comment, thumbnail or second picture is
+/// there for software to find. The checks read segments and never decode a pixel, which leaves two things they don't show:
+/// - **That the image decodes.** A file whose compressed data is damaged passes too. Whoever shows one must be ready for a
+///   decoder that refuses it.
+/// - **That nothing is hidden on purpose.** Bytes inside the compressed data, such as ones after its last block, are not
+///   looked at, and the values of a table or a header, such as the densities of `JFIF`, can be chosen to mean something, as
+///   can the pixels.
 ///
 /// **The picture is sRGB and upright**, since nothing in the file can say otherwise. A writer draws it upright and in sRGB,
 /// encodes that, and then calls `removingMetadata(fromJPEG:)`. A reader takes the colors as sRGB.
@@ -67,18 +75,20 @@ public struct EmbeddedImage: Sendable, Equatable {
     }
 
     private init(jpeg: Data, unknown: UnknownMembers) throws(EmbeddedImageError) {
-        let segments = try JPEGSegments([UInt8](jpeg))
-        guard segments.disallowed.isEmpty, segments.end == jpeg.count else { throw .metadata }
-        data = jpeg
+        let bytes = [UInt8](jpeg)
+        let segments = try JPEGSegments(bytes)
+        guard segments.disallowed.isEmpty, segments.end == bytes.count else { throw .metadata }
+        // A copy: `jpeg` may be a slice, whose indices don't start at 0 and which keeps the whole buffer.
+        data = Data(bytes)
         width = segments.width
         height = segments.height
         self.unknown = unknown
     }
 
-    /// `jpeg` without the segments and trailing bytes `init(jpeg:)` refuses as `.metadata`, and otherwise byte for byte,
-    /// the compressed picture included: nothing is encoded again. A JFIF header that holds more than it may stays without
-    /// it. The result always passes `init(jpeg:)`. A file that is not a well-formed JPEG of a supported frame throws the
-    /// error `init(jpeg:)` would.
+    /// `jpeg` without what `init(jpeg:)` refuses as `.metadata`, and otherwise byte for byte, the compressed picture
+    /// included: nothing is encoded again. The first `JFIF` and the first `Adobe` segment stay, without what they hold beyond
+    /// their header, since the second says how the colors are coded. The result always passes `init(jpeg:)`. A file that is
+    /// not a well-formed JPEG of one picture in a supported frame throws the error `init(jpeg:)` would.
     ///
     /// **Draw the picture upright and in sRGB before encoding it.** The Exif orientation and the color profile are removed
     /// with the rest, and no pixel is turned or converted to make up for them: a picture that needs its orientation is then

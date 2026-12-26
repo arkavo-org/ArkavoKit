@@ -72,6 +72,10 @@ struct AccountProfileTests {
             "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
             // Next to the ranges of bidirectional controls.
             "a\u{2029}b\u{202F}c", "a\u{2065}b\u{206A}c",
+            // What can't be seen on its own is kept beside what can.
+            "a\u{2800}\u{FFF9}\u{1D159}\u{E000}\u{10FFFD}\u{1FFFF}",
+            // The neighbors of those, and code points that no Unicode version has assigned yet or only a recent one has.
+            "\u{2801}", "\u{FFFC}", "\u{FFFD}", "\u{1D158}", "\u{FDCF}", "\u{378}", "\u{1FAEA}",
         ]
         for text in texts {
             let read = try Self.decode(AccountProfile(description: text).encoded())
@@ -90,12 +94,18 @@ struct AccountProfileTests {
             (#""\u009f""#, .controlCharacter),
             (#""""#, .blank), (#""  \n ""#, .blank), (#""\u00a0\u3000""#, .blank),
             (#"" \u200b\n\u2060 ""#, .blank), (#""\udb40\udc67\udb40\udc7f""#, .blank),
+            (#""\ufffe\uffff""#, .blank), (#""\ufdd0\ufdef""#, .blank),
         ]
         // Default-ignorable characters with nothing to see: zero-width, joiners, marks, a soft hyphen, fillers, variation
         // selectors.
         for scalar in [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x200E, 0x200F, 0x061C, 0x00AD, 0x034F, 0x180E, 0x115F, 0x3164,
                        0xFFA0, 0xFE0E, 0xFE0F] {
             cases.append(("\"\(Self.escaped(scalar))\"", .blank))
+        }
+        // A braille blank, annotation controls, a notehead that is not drawn, private-use characters and noncharacters.
+        for text in ["\u{2800}", "\u{FFF9}\u{FFFA}\u{FFFB}", "\u{1D159}", "\u{E000}", "\u{F8FF}", "\u{F0000}\u{10FFFD}",
+                     "\u{1FFFE}\u{10FFFF}", " \u{2800}\n\u{200B}\u{E001}"] {
+            cases.append(("\"\(text.replacingOccurrences(of: "\n", with: "\\n"))\"", .blank))
         }
         // Bidirectional controls, with text around them or alone.
         for scalar in Array(0x202A...0x202E) + Array(0x2066...0x2069) {
@@ -110,6 +120,19 @@ struct AccountProfileTests {
             // Dropped, so not written again.
             #expect(try StrictJSON.parse(read.profile.encoded())?.object?["description"] == nil)
         }
+    }
+
+    /// `é` as one scalar and as two are equal strings and different descriptions.
+    @Test func descriptionsAreComparedByTheirBytes() throws {
+        let one = AccountProfile(description: "caf\u{E9}"), two = AccountProfile(description: "cafe\u{301}")
+        #expect(one.description == two.description)
+        #expect(one != two)
+        #expect(one == AccountProfile(description: "caf\u{E9}"))
+        #expect(AccountProfile(description: "") != AccountProfile())
+        let read = try Self.decode(two.encoded()).profile
+        #expect(read == two)
+        #expect(read != one)
+        #expect(try one.encoded() != two.encoded())
     }
 
     /// The scalar as a JSON escape of four digits.
@@ -291,11 +314,19 @@ struct AccountProfileTests {
     // MARK: Refusals
 
     @Test func decodingRefusesOnlyWhatIsNotOneBoundedObject() throws {
-        for json in ["[]", "null", "\"\"", "", "{} {}", "{\"a\":1,\"a\":1}", "{\"x\":{\"a\":1,\"\\u0061\":1}}", "\u{FEFF}{}", "{\"x\":01}"] {
+        for json in ["[]", "null", "\"\"", "", "{} {}", "{\"a\":1,\"a\":1}", "{\"x\":{\"a\":1,\"\\u0061\":1}}", "\u{FEFF}{}", "{\"x\":01}",
+                     Self.nested(32)] {
             #expect(throws: AccountProfileError.malformed, "\(json)") { try Self.decode(json) }
         }
+        #expect(AccountProfile.maxDepth == 31)
+        #expect(try Self.decode(Self.nested(31)).profile.unknownKeys == ["x"])
         #expect(throws: Never.self) { try AccountProfile.decode(Data("{}  ".utf8), maxBytes: 4) }
         #expect(throws: AccountProfileError.tooLarge) { try AccountProfile.decode(Data("{}  ".utf8), maxBytes: 3) }
+    }
+
+    /// A profile of `levels` nested objects and arrays, itself the first.
+    static func nested(_ levels: Int) -> String {
+        #"{"x":"# + String(repeating: "[", count: levels - 1) + String(repeating: "]", count: levels - 1) + "}"
     }
 
     /// A field a reader would drop is an error to write, not a silent loss.

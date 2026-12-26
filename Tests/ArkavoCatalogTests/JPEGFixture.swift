@@ -25,9 +25,20 @@ enum JPEGFixture {
     static let photoshop = segment(0xED, Array("Photoshop 3.0\0008BIM".utf8))
     static let multiPicture = segment(0xE2, Array("MPF\0MM\0*".utf8))
     static let comment = segment(0xFE, Array("by someone".utf8))
-    static let quantization = segment(0xDB, [0] + [UInt8](repeating: 1, count: 64))
-    static let huffman = segment(0xC4, [0] + [UInt8](repeating: 0, count: 16))
     static let restartInterval = segment(0xDD, [0, 8])
+
+    /// A quantization table of ones in `slot`.
+    static func quantizationTable(_ slot: UInt8 = 0) -> [UInt8] {
+        [slot] + [UInt8](repeating: 1, count: 64)
+    }
+
+    /// A Huffman table in `slot`, 0x00–0x03 for DC and 0x10–0x13 for AC, with `counts` codes of 1, 2, … bits.
+    static func huffmanTable(_ slot: UInt8, counts: [UInt8] = [1], symbols: [UInt8] = [0]) -> [UInt8] {
+        [slot] + counts + [UInt8](repeating: 0, count: 16 - counts.count) + symbols
+    }
+
+    static let quantization = segment(0xDB, quantizationTable())
+    static let huffman = segment(0xC4, huffmanTable(0x00) + huffmanTable(0x10))
 
     static func frame(_ width: Int, _ height: Int, marker: UInt8 = 0xC0, precision: UInt8 = 8,
                       components: UInt8 = 3) -> [UInt8] {
@@ -35,12 +46,24 @@ enum JPEGFixture {
             + (0..<components).flatMap { [$0 + 1, 0x11, 0] })
     }
 
-    static func scanHeader(components: UInt8 = 3) -> [UInt8] {
-        segment(0xDA, [components] + (0..<components).flatMap { [$0 + 1, 0] } + [0, 63, 0])
+    /// The header of a scan of the coefficients `first` to `last` of `components`, sent down to the bit `low` after an earlier
+    /// scan sent them down to `high`.
+    static func scanHeader(_ components: [UInt8] = [1, 2, 3], _ first: UInt8 = 0, _ last: UInt8 = 63, high: UInt8 = 0,
+                           low: UInt8 = 0, tables: UInt8 = 0) -> [UInt8] {
+        segment(0xDA, [UInt8(components.count)] + components.flatMap { [$0, tables] } + [first, last, high << 4 | low])
     }
 
     /// Entropy-coded data with a stuffed `FF 00` and a restart marker in it.
     static let scanData: [UInt8] = [0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56]
+
+    /// A JPEG of 64 by 64 pixels and `scans`, each a header, with one of each table they use.
+    static func jpeg(marker: UInt8, components: UInt8 = 3, scans: [[UInt8]]) -> Data {
+        // The last coefficient is the last byte but one of a header.
+        let hasAC = scans.contains { $0[$0.count - 2] > 0 }
+        let huffman = segment(0xC4, huffmanTable(0x00) + (hasAC ? huffmanTable(0x10) : []))
+        return Data([0xFF, 0xD8] + quantization + huffman + frame(64, 64, marker: marker, components: components)
+            + scans.flatMap { $0 + [0x55] } + [0xFF, 0xD9])
+    }
 
     /// A JPEG of `width` by `height` pixels: `segments` right after SOI, then the tables, the frame, one scan holding
     /// `scanData`, and EOI. `size` pads the scan so the whole file has that many bytes.

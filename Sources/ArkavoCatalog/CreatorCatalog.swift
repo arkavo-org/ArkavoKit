@@ -3,6 +3,9 @@ import Foundation
 
 /// Why bytes are not an `arkavo.creator-catalog/2` document, or a catalog can't be written as one. An entry's error
 /// carries its position in `entries`.
+///
+/// `critical`, `unsupportedCritical`, `profile`, `unsupportedProfile` and `profileTooDeep` came with the profile, and
+/// `keys` no longer covers a key that is unknown: a `switch` written before them needs a case for each, or a `default`.
 public enum CreatorCatalogError: Error, Sendable, Equatable {
     /// `tooLarge`: more than `CreatorCatalog.maxDocumentBytes` to read, or `maxEncodedBytes` to write. `keys`: `schema`,
     /// `owner` or `entries` is missing.
@@ -21,6 +24,9 @@ public enum CreatorCatalogError: Error, Sendable, Equatable {
     case profile(AccountProfileIssue)
     /// The catalog has a profile this version can't read, which `setProfile(_:)` doesn't replace.
     case unsupportedProfile
+    /// `setProfile(_:)` was given a profile of more than `AccountProfile.maxDepth` levels, which the document has no room
+    /// for. None that was read has.
+    case profileTooDeep
 }
 
 /// What a reader found wrong with an optional part of a `/2` document. It never costs the catalog.
@@ -66,6 +72,9 @@ public enum CatalogDocumentError: Error, Sendable, Equatable {
 ///   names it: a `profile` that is not an object is no profile, a field that breaks its rules is left out, a profile that
 ///   can't be read because of its own `critical` is kept and not shown, and `issues` lists each.
 ///
+/// **A document with any key but the three required ones is refused whole by readers from before `critical`**, which then
+/// show no catalog. An app writes a profile only once no such reader is in use.
+///
 /// `encoded()` runs the same checks on what it writes, and refuses a profile a reader would drop a field of, so it never
 /// produces a document the node or a reader refuses or reads differently.
 public struct CreatorCatalog: Sendable, Equatable {
@@ -73,7 +82,8 @@ public struct CreatorCatalog: Sendable, Equatable {
     /// The largest document a reader takes: no envelope can hold more (`CatalogEnvelope.maxBytes`).
     public static let maxDocumentBytes = 4_194_304
     /// The largest document `encoded()` writes: 4,177,920 bytes, `maxDocumentBytes` less 16,384 for the ZTDF around it,
-    /// whose manifest and archive headers take about 3,600 with one ML-KEM-1024 key access object.
+    /// whose manifest and archive headers take about 3,600 with one ML-KEM-1024 key access object. Versions before the
+    /// profile wrote up to `maxDocumentBytes`, which no envelope could then hold.
     ///
     /// The entries, the profile and any unknown keys share it, so what is left is `maxEncodedBytes - encodedSize`. A
     /// profile takes `AccountProfile.encodedSize` and 11 bytes for its key: 525,399 with every field at its limit. How many
@@ -190,11 +200,20 @@ public struct CreatorCatalog: Sendable, Equatable {
     /// Sets the profile, or removes it when `profile` is nil. To change one, take `profile.value`, change its fields and set
     /// it again, which keeps what this version doesn't know of it; a new `AccountProfile` replaces everything.
     ///
-    /// It throws `.unsupportedProfile`, and changes nothing, while the catalog has a profile this version can't read: a
-    /// later version wrote it, and replacing or removing it loses what it says. Whoever means to calls
-    /// `discardUnsupportedProfile()` first.
+    /// **Readers from before `critical` refuse a whole document that carries a profile**, and show none of its entries. An
+    /// app sets one, even an empty one, only once no such reader is in use. Nothing in this package sets one by itself.
+    ///
+    /// It throws, and changes nothing:
+    /// - `.unsupportedProfile` while the catalog has a profile this version can't read: a later version wrote it, and
+    ///   replacing or removing it loses what it says. Whoever means to calls `discardUnsupportedProfile()` first.
+    /// - `.profileTooDeep` for a profile the document has no room for.
+    ///
+    /// A field that breaks its rules is found when the catalog is encoded.
     public mutating func setProfile(_ profile: AccountProfile?) throws(CreatorCatalogError) {
         if case .unsupported = self.profile { throw .unsupportedProfile }
+        if let profile, StrictJSON.parse(Data(profile.json.bytes), maxDepth: AccountProfile.maxDepth) == nil {
+            throw .profileTooDeep
+        }
         self.profile = profile.map(AccountProfileField.profile) ?? .absent
     }
 

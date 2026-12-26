@@ -100,6 +100,26 @@ struct CreatorCatalogExtensionTests {
         #expect(try read.canonicalIndexHash() == CreatorCatalogTests.emptyIndexHash)
     }
 
+    /// Whatever is a profile on its own is one in a catalog: the depth it may have leaves room for the document's level.
+    @Test func whatIsReadAloneFitsInACatalog() throws {
+        let alone = try AccountProfileTests.decode(AccountProfileTests.nested(AccountProfile.maxDepth)).profile
+        var catalog = CreatorCatalog(owner: Self.owner, entries: [CreatorCatalogTests.entry()])
+        try catalog.setProfile(alone)
+        #expect(try CreatorCatalog.decode(catalog.encoded()).profile == .profile(alone))
+        // The same inside an image's object, which starts a level deeper.
+        let image = AccountProfileTests.image(AccountProfileTests.photoFile, extra: #","x":\#(String(repeating: "[", count: 29))\#(String(repeating: "]", count: 29))"#)
+        try catalog.setProfile(try AccountProfileTests.decode(#"{"photo":\#(image)}"#).profile)
+        #expect(try CreatorCatalog.decode(catalog.encoded()) == catalog)
+
+        // A deeper one can't be read, so this one is made without its reader. The catalog stays as it was.
+        let object = try #require(StrictJSON.parse(Data(AccountProfileTests.nested(32).utf8))?.object)
+        let deep = try #require(AccountProfile.decode(object).profile.value)
+        let before = catalog
+        #expect(throws: AccountProfileError.malformed) { try deep.encoded() }
+        #expect(throws: CreatorCatalogError.profileTooDeep) { try catalog.setProfile(deep) }
+        #expect(catalog == before)
+    }
+
     /// An empty profile is not the same as none, and is written back as it was read.
     @Test func anEmptyProfileIsKept() throws {
         let read = try CreatorCatalog.decode(Self.document(#""profile":{}"#))

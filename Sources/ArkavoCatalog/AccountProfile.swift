@@ -8,7 +8,8 @@ public enum ProfileDescriptionError: Error, Sendable, Equatable {
     /// A control character other than a line feed, or a bidirectional embedding, override or isolate control, which can
     /// make text read in another order than it is written in.
     case controlCharacter
-    /// Nothing that can be seen: only white space and default-ignorable characters, such as a zero-width space.
+    /// Nothing that can be seen: only white space, characters that are never drawn, such as a zero-width space, and
+    /// private-use ones.
     case blank
 }
 
@@ -40,7 +41,7 @@ public enum AccountProfileIssue: Sendable, Equatable {
 public enum AccountProfileError: Error, Sendable, Equatable {
     /// More bytes than the caller allows.
     case tooLarge
-    /// Not one strict JSON object.
+    /// Not one strict JSON object of at most `AccountProfile.maxDepth` levels.
     case malformed
     /// A field that breaks its rules, which a reader would drop. Only writing throws it.
     case field(AccountProfileIssue)
@@ -86,8 +87,14 @@ public struct UnsupportedProfile: Sendable, Equatable {
 ///   - No control character (general category Cc: C0, DEL and C1) except line feed, and no bidirectional embedding,
 ///     override or isolate control (U+202A–U+202E, U+2066–U+2069). The marks U+200E, U+200F and U+061C, which open no span
 ///     and which right-to-left text needs, are allowed.
-///   - At least one character that is neither white space (White_Space) nor default-ignorable
-///     (Default_Ignorable_Code_Point: zero-width characters, variation selectors, tags, fillers, …).
+///   - At least one character that can be seen, which these can't: white space (White_Space), default-ignorable characters
+///     (Default_Ignorable_Code_Point: zero-width characters, variation selectors, tags, fillers, …), U+2800, U+FFF9–U+FFFB,
+///     U+1D159, private-use characters (general category Co) and noncharacters (U+FDD0–U+FDEF, and the last two code points
+///     of each plane). Beside one that can be seen, all are allowed.
+///
+///     A code point that is not assigned counts as one that can be seen. Which are assigned depends on the Unicode version
+///     of the system that asks, so counting them as invisible would drop, on an older system, a description of characters
+///     that are new.
 /// - `photo`: an `EmbeddedImage`, square, at most 512 by 512 pixels and 131,072 bytes.
 /// - `banner`: an `EmbeddedImage` of at most 1,500 by 500 pixels and 262,144 bytes.
 /// - `critical`: an array of the profile's other keys that a reader must understand, each named once.
@@ -100,11 +107,20 @@ public struct UnsupportedProfile: Sendable, Equatable {
 ///
 /// With every field at its limit the object takes 525,388 bytes, and up to 1,000 more when the description needs escapes.
 ///
+/// **Later versions.** A writer drops a known field it finds invalid, for good, and a `profile` that is not an object the
+/// same way. So a rule of `description`, `photo` or `banner` can't be relaxed under the same key, for example to allow a
+/// larger photo: an older version that writes the profile again would lose it. The new value needs a new key, named in
+/// `critical`, which makes an older version keep the whole profile and not edit part of it. An image of a new `type` needs
+/// neither, since every version keeps it.
+///
 /// Change the fields of the profile that was read, rather than writing a new one, to keep what this version doesn't know.
 public struct AccountProfile: Sendable, Equatable {
     public static let maxDescriptionBytes = 1_000
     public static let photoLimits = EmbeddedImage.Limits(maxWidth: 512, maxHeight: 512, maxBytes: 131_072, isSquare: true)
     public static let bannerLimits = EmbeddedImage.Limits(maxWidth: 1_500, maxHeight: 500, maxBytes: 262_144)
+    /// The most nested arrays and objects a profile has, itself included: one level less than a `/2` catalog document, which
+    /// has the profile at its second.
+    public static let maxDepth = StrictJSON.maxDepth - 1
 
     private static let keys: Set<StrictJSON.Key> = ["description", "photo", "banner"]
 
@@ -131,13 +147,31 @@ public struct AccountProfile: Sendable, Equatable {
         self.banner = banner.map(EmbeddedImageField.image) ?? .absent
     }
 
+    /// The same profile, byte for byte: two spellings of a description that Unicode holds equivalent, such as `é` as one
+    /// character or as two, are different descriptions.
+    public static func == (lhs: AccountProfile, rhs: AccountProfile) -> Bool {
+        lhs.description.map { Array($0.utf8) } == rhs.description.map { Array($0.utf8) } && lhs.photo == rhs.photo
+            && lhs.banner == rhs.banner && lhs.unknown == rhs.unknown && lhs.critical == rhs.critical
+    }
+
     /// Checks a description before it is set, by the rules above.
     public static func check(description: String) throws(ProfileDescriptionError) {
         guard description.utf8.count <= maxDescriptionBytes else { throw .tooLong }
         guard description.unicodeScalars.allSatisfy({ $0 == "\n" || !isControl($0) }) else { throw .controlCharacter }
-        guard description.unicodeScalars.contains(where: {
-            !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
-        }) else { throw .blank }
+        guard description.unicodeScalars.contains(where: canBeSeen) else { throw .blank }
+    }
+
+    private static func canBeSeen(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        // A braille pattern without dots, the interlinear annotation controls, a notehead that is not drawn.
+        case 0x2800, 0xFFF9...0xFFFB, 0x1D159: false
+        // Noncharacters.
+        case 0xFDD0...0xFDEF: false
+        case let value where value & 0xFFFE == 0xFFFE: false
+        default:
+            !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+                && scalar.properties.generalCategory != .privateUse
+        }
     }
 
     private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
@@ -153,7 +187,7 @@ public struct AccountProfile: Sendable, Equatable {
     /// drop.
     public func encoded() throws(AccountProfileError) -> Data {
         let json = json
-        guard let object = StrictJSON.parse(Data(json.bytes))?.object else { throw .malformed }
+        guard let object = StrictJSON.parse(Data(json.bytes), maxDepth: Self.maxDepth)?.object else { throw .malformed }
         let read = Self.decode(object)
         if let dropped = read.issues.first(where: { !$0.isKept }) { throw .field(dropped) }
         guard read.profile == .profile(self) else { throw .malformed }
@@ -175,13 +209,13 @@ public struct AccountProfile: Sendable, Equatable {
     // MARK: - Decoding
 
     /// Reads a profile object on its own: one strict JSON object (`StrictJSON`: UTF-8, no byte-order mark, nothing after
-    /// it, no repeated key at any depth, at most 32 levels) of at most `maxBytes`, which is the caller's to set. It is
-    /// `.profile`, or `.unsupported` with the one issue that says why. The issues of a `.profile` are in the order
+    /// it, no repeated key at any depth, at most `maxDepth` levels) of at most `maxBytes`, which is the caller's to set. It
+    /// is `.profile`, or `.unsupported` with the one issue that says why. The issues of a `.profile` are in the order
     /// `description`, `photo`, `banner`.
     public static func decode(_ json: Data, maxBytes: Int) throws(AccountProfileError)
         -> (profile: AccountProfileField, issues: [AccountProfileIssue]) {
         guard json.count <= maxBytes else { throw .tooLarge }
-        guard let object = StrictJSON.parse(json)?.object else { throw .malformed }
+        guard let object = StrictJSON.parse(json, maxDepth: maxDepth)?.object else { throw .malformed }
         return decode(object)
     }
 
