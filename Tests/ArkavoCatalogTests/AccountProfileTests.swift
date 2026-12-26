@@ -14,7 +14,13 @@ struct AccountProfileTests {
     }
 
     static func decode(_ json: String) throws -> (profile: AccountProfile, issues: [AccountProfileIssue]) {
-        try AccountProfile.decode(Data(json.utf8), maxBytes: maxBytes)
+        try decode(Data(json.utf8))
+    }
+
+    /// Decodes a profile this version can read.
+    static func decode(_ json: Data) throws -> (profile: AccountProfile, issues: [AccountProfileIssue]) {
+        let read = try AccountProfile.decode(json, maxBytes: maxBytes)
+        return (try #require(read.profile.value), read.issues)
     }
 
     static func image(_ file: Data, extra: String = "") -> String {
@@ -33,7 +39,8 @@ struct AccountProfileTests {
     @Test func aProfileRoundTrips() throws {
         let profile = try Self.full()
         let data = try profile.encoded()
-        let read = try AccountProfile.decode(data, maxBytes: data.count)
+        #expect(try AccountProfile.decode(data, maxBytes: data.count).profile == .profile(profile))
+        let read = try Self.decode(data)
         #expect(read.profile == profile)
         #expect(read.issues.isEmpty)
         #expect(read.profile.photo.image?.width == 256)
@@ -50,14 +57,14 @@ struct AccountProfileTests {
         #expect(try plain.encoded().count == 525_388)
         let escaped = AccountProfile(description: String(repeating: "\"", count: 1_000), photo: photo, banner: banner)
         #expect(try escaped.encoded().count == 526_388)
-        #expect(try AccountProfile.decode(escaped.encoded(), maxBytes: Self.maxBytes).profile == escaped)
+        #expect(try Self.decode(escaped.encoded()).profile == escaped)
     }
 
     // MARK: Descriptions
 
     @Test func descriptionsThatAreKept() throws {
         for text in [String(repeating: "a", count: 1_000), String(repeating: "é", count: 500), "  spaced \n", "\n.", "a\u{2028}b"] {
-            let read = try AccountProfile.decode(AccountProfile(description: text).encoded(), maxBytes: Self.maxBytes)
+            let read = try Self.decode(AccountProfile(description: text).encoded())
             #expect(read.profile.description?.utf8.elementsEqual(text.utf8) == true)
             #expect(read.issues.isEmpty)
         }
@@ -100,6 +107,8 @@ struct AccountProfileTests {
         ("arithmetic", image(JPEGFixture.jpeg(frame: JPEGFixture.frame(8, 8, marker: 0xC9))), .unsupportedFrame),
         ("Exif", image(JPEGFixture.jpeg(segments: [JPEGFixture.exif])), .metadata),
         ("a comment", image(JPEGFixture.jpeg(segments: [JPEGFixture.comment])), .metadata),
+        ("a color profile", image(JPEGFixture.jpeg(segments: [JPEGFixture.icc])), .metadata),
+        ("a thumbnail", image(JPEGFixture.jpeg(segments: [JPEGFixture.jfif(1, 1, pixels: [7, 7, 7])])), .metadata),
         ("513 pixels", image(JPEGFixture.jpeg(513, 513)), .dimensions),
         ("not square", image(JPEGFixture.jpeg(512, 511)), .notSquare),
     ]
@@ -115,7 +124,7 @@ struct AccountProfileTests {
             #expect(read.profile.description == "d")
             #expect(read.profile.unknownKeys == ["x"])
             #expect(!AccountProfileIssue.photo(error).isKept)
-            let again = try AccountProfile.decode(read.profile.encoded(), maxBytes: Self.maxBytes)
+            let again = try Self.decode(read.profile.encoded())
             #expect(again.profile == read.profile)
             #expect(again.issues.isEmpty)
         }
@@ -158,7 +167,7 @@ struct AccountProfileTests {
         #expect(String(decoding: try profile.encoded(), as: UTF8.self) == #"{"description":"new","photo":\#(photo)}"#)
         // It can be replaced and removed like any other.
         profile.photo = .image(try EmbeddedImage(jpeg: Self.photoFile))
-        #expect(try AccountProfile.decode(profile.encoded(), maxBytes: Self.maxBytes).issues.isEmpty)
+        #expect(try Self.decode(profile.encoded()).issues.isEmpty)
         profile.photo = .absent
         #expect(try profile.encoded() == Data(#"{"description":"new"}"#.utf8))
     }
@@ -189,6 +198,62 @@ struct AccountProfileTests {
         #expect(read.profile.unknownKeys == ["Photo", "links", "zeta"])
         #expect(String(decoding: try read.profile.encoded(), as: UTF8.self)
             == #"{"Photo":null,"description":"d","links":["https://example.com/a"],"zeta":[1,{"a":{},"b":[]}]}"#)
+    }
+
+    // MARK: Critical keys
+
+    /// Malformed `critical` lists for a profile of `description`, `photo` and `x`.
+    static let malformedCritical = [
+        #""x""#, "null", "{}", "7", #"["absent"]"#, #"["banner"]"#, #"["critical"]"#, #"["description","description"]"#,
+        #"["photo","ph\u006fto"]"#, "[7]", "[null]", #"[["x"]]"#, #"["Description"]"#,
+        // Its form is checked before what it names.
+        #"["x",7]"#, #"["x","x"]"#, #"["x","critical"]"#,
+    ]
+
+    /// A key this version doesn't know, or a list it can't read, makes the whole profile unsupported: nothing of it is
+    /// shown, even what looks valid, no field is judged, and every value is kept.
+    @Test func aProfileThatCannotBeReadIsKeptWhole() throws {
+        let lists = [(#"["x"]"#, AccountProfileIssue.unsupportedCritical(0)), (#"["photo","x","description"]"#, .unsupportedCritical(1))]
+            + Self.malformedCritical.map { ($0, .critical) }
+        for (list, issue) in lists {
+            let read = try AccountProfile.decode(Data(#"{"x":{"b":1.50,"a":"\u0041"},"photo":7,"description":"d","critical":\#(list)}"#.utf8),
+                                                 maxBytes: Self.maxBytes)
+            #expect(read.issues == [issue], "\(list)")
+            #expect(issue.isKept)
+            #expect(read.profile.value == nil)
+            guard case .unsupported(let profile) = read.profile else {
+                Issue.record("\(list) is not unsupported")
+                continue
+            }
+            let kept = list.replacingOccurrences(of: #"\u006f"#, with: "o")
+            #expect(String(decoding: profile.encoded(), as: UTF8.self)
+                == #"{"critical":\#(kept),"description":"d","photo":7,"x":{"a":"A","b":1.50}}"#)
+            #expect(try AccountProfile.decode(profile.encoded(), maxBytes: Self.maxBytes).profile == read.profile)
+        }
+    }
+
+    /// `critical` may name the keys this version knows. It is kept, sorted, and stops naming a key that goes.
+    @Test func criticalMayNameTheKnownKeys() throws {
+        let photo = Self.image(Self.photoFile), banner = #"{"type":"image/avif"}"#
+        let read = try Self.decode(#"{"photo":\#(photo),"description":"d","banner":\#(banner),"critical":["photo","description","banner"]}"#)
+        #expect(read.issues == [.banner(.unsupportedType)])
+        #expect(read.profile.unknownKeys.isEmpty)
+        func critical(_ profile: AccountProfile) throws -> StrictJSON? {
+            try StrictJSON.parse(profile.encoded())?.object?["critical"]
+        }
+        var profile = read.profile
+        #expect(try critical(profile) == .array([.string("banner"), .string("description"), .string("photo")]))
+        #expect(try Self.decode(profile.encoded()).profile == profile)
+        profile.banner = .absent
+        #expect(try critical(profile) == .array([.string("description"), .string("photo")]))
+        profile.photo = .absent
+        profile.description = nil
+        #expect(try profile.encoded() == Data("{}".utf8))
+        #expect(try Self.decode(#"{"critical":[]}"#).profile == AccountProfile())
+        // A field that is left out is no longer there to name.
+        let dropped = try Self.decode(#"{"description":"","photo":7,"banner":7,"critical":["photo","description","banner"]}"#)
+        #expect(dropped.issues == [.description(.blank), .photo(.shape), .banner(.shape)])
+        #expect(try dropped.profile.encoded() == Data("{}".utf8))
     }
 
     // MARK: Refusals

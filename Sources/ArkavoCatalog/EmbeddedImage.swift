@@ -16,8 +16,8 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
     case malformedJPEG
     /// Not one 8-bit baseline, extended sequential or progressive Huffman frame of 1 or 3 components.
     case unsupportedFrame
-    /// It carries more than the picture and how to show it: a segment off the allow-list (Exif, XMP, IPTC, a comment,
-    /// …) or bytes after its end. `EmbeddedImage.removingMetadata(fromJPEG:)` removes both.
+    /// It carries more than the picture: a segment off the allow-list (Exif, XMP, IPTC, a color profile, a thumbnail, a
+    /// comment, …) or bytes after its end. `EmbeddedImage.removingMetadata(fromJPEG:)` removes both.
     case metadata
     case dimensions
     case notSquare
@@ -27,11 +27,18 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
 /// belongs to no one document: `AccountProfile` uses it, and any other format may.
 ///
 /// An `EmbeddedImage` is always a JPEG that passed these checks, so its size and its freedom from metadata can be relied
-/// on. They read the file's segments and never decode a pixel, so they don't promise that a decoder can draw it.
+/// on.
 /// - One 8-bit frame of 1 or 3 components: baseline, extended sequential or progressive, Huffman-coded.
-/// - No segment that can say where, when or by whom a picture was taken. Application segments are allowed by list: APP0
-///   `JFIF` and `JFXX`, APP2 ICC profiles in any number of chunks, and APP14 `Adobe`. Every other one, and every comment,
-///   is refused wherever it stands, as are bytes after the end of the image.
+/// - No segment that can say where, when, by whom or with what a picture was made, or show what was cropped from it.
+///   Application segments are allowed by list: APP0 `JFIF` of exactly 14 bytes with a 0 by 0 thumbnail, and APP14 `Adobe`
+///   of exactly 12. Every other one, `JFXX` and APP2 color profiles included, and every comment is refused wherever it
+///   stands, as are bytes after the end of the image.
+///
+/// The checks read the file's segments and never decode a pixel, so **passing them doesn't prove that the image decodes**:
+/// a file whose compressed data is damaged passes too. Whoever shows one must be ready for a decoder that refuses it.
+///
+/// **The picture is sRGB and upright**, since nothing in the file can say otherwise. A writer draws it upright and in sRGB,
+/// encodes that, and then calls `removingMetadata(fromJPEG:)`. A reader takes the colors as sRGB.
 ///
 /// Other keys of the object are ignored and kept, so a later version can add one, such as a text alternative.
 public struct EmbeddedImage: Sendable, Equatable {
@@ -66,18 +73,22 @@ public struct EmbeddedImage: Sendable, Equatable {
     }
 
     /// `jpeg` without the segments and trailing bytes `init(jpeg:)` refuses as `.metadata`, and otherwise byte for byte,
-    /// the compressed picture included: nothing is encoded again. The result always passes `init(jpeg:)`. A file that is
-    /// not a well-formed JPEG of a supported frame throws the error `init(jpeg:)` would.
+    /// the compressed picture included: nothing is encoded again. A JFIF header that holds more than it may stays without
+    /// it. The result always passes `init(jpeg:)`. A file that is not a well-formed JPEG of a supported frame throws the
+    /// error `init(jpeg:)` would.
     ///
-    /// An Exif orientation goes with the rest, so draw a rotated picture upright before encoding it.
+    /// **Draw the picture upright and in sRGB before encoding it.** The Exif orientation and the color profile are removed
+    /// with the rest, and no pixel is turned or converted to make up for them: a picture that needs its orientation is then
+    /// shown on its side, and one encoded in another color space, such as Display P3, with the wrong colors.
     public static func removingMetadata(fromJPEG jpeg: Data) throws(EmbeddedImageError) -> Data {
         let bytes = [UInt8](jpeg)
         let segments = try JPEGSegments(bytes)
         var output = Data(capacity: segments.end)
         var index = 0
-        for range in segments.disallowed {
-            output.append(contentsOf: bytes[index..<range.lowerBound])
-            index = range.upperBound
+        for segment in segments.disallowed {
+            output.append(contentsOf: bytes[index..<segment.range.lowerBound])
+            output.append(contentsOf: segment.replacement)
+            index = segment.range.upperBound
         }
         output.append(contentsOf: bytes[index..<segments.end])
         return output

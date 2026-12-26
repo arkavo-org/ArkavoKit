@@ -57,7 +57,7 @@ struct CreatorCatalogExtensionTests {
         #expect(vectors.count >= 14)
         for vector in vectors {
             let catalog = try CreatorCatalog.decode(vector.bytes)
-            #expect(catalog.profile == nil)
+            #expect(catalog.profile == .absent)
             #expect(catalog.issues.isEmpty)
             #expect(catalog.unknownKeys.isEmpty)
             let old = try Self.documentOfThreeKeys(catalog)
@@ -73,29 +73,29 @@ struct CreatorCatalogExtensionTests {
         var catalog = CreatorCatalog(owner: Self.owner, entries: [CreatorCatalogTests.entry()])
         let without = catalog.encodedSize
         let profile = try AccountProfileTests.full()
-        catalog.profile = profile
+        try catalog.setProfile(profile)
         let data = try catalog.encoded()
         let json = String(decoding: try profile.encoded(), as: UTF8.self)
         #expect(String(decoding: data, as: UTF8.self) == Self.canonical(middle: #""profile":\#(json),"#))
         let read = try CreatorCatalog.decode(data, owner: Self.owner)
         #expect(read == catalog)
-        #expect(read.profile == profile)
+        #expect(read.profile == .profile(profile))
         #expect(read.issues.isEmpty)
         // What an app adds up before it writes: the object, its key, a colon and a comma.
         #expect(catalog.encodedSize == data.count)
-        #expect(data.count == without + profile.encodedSize + #""profile":,"#.utf8.count)
+        #expect(data.count == without + profile.encodedSize + 11)
     }
 
     @Test func aCatalogOfNoEntriesMayHaveAProfile() throws {
         var catalog = CreatorCatalog(owner: Self.owner)
-        catalog.profile = AccountProfile(description: "Hello")
+        try catalog.setProfile(AccountProfile(description: "Hello"))
         let data = try catalog.encoded()
         #expect(String(decoding: data, as: UTF8.self)
             == Self.canonical(middle: #""profile":{"description":"Hello"},"#, entries: ""))
         let read = try CreatorCatalog.decode(data)
         #expect(read == catalog)
         #expect(read.entries.isEmpty)
-        #expect(read.profile?.description == "Hello")
+        #expect(read.profile.value?.description == "Hello")
         #expect(String(decoding: try read.encodedIndex(), as: UTF8.self) == "[]")
         #expect(try read.canonicalIndexHash() == CreatorCatalogTests.emptyIndexHash)
     }
@@ -103,7 +103,7 @@ struct CreatorCatalogExtensionTests {
     /// An empty profile is not the same as none, and is written back as it was read.
     @Test func anEmptyProfileIsKept() throws {
         let read = try CreatorCatalog.decode(Self.document(#""profile":{}"#))
-        #expect(read.profile == AccountProfile())
+        #expect(read.profile == .profile(AccountProfile()))
         #expect(String(decoding: try read.encoded(), as: UTF8.self) == Self.canonical(middle: #""profile":{},"#))
     }
 
@@ -112,7 +112,7 @@ struct CreatorCatalogExtensionTests {
         for value in ["null", "7", "\"me\"", "[]", "true"] {
             let read = try CreatorCatalog.decode(Self.document(#""profile":\#(value)"#))
             #expect(read.entries == [CreatorCatalogTests.entry()])
-            #expect(read.profile == nil)
+            #expect(read.profile == .absent)
             #expect(read.issues == [.profileNotAnObject])
             #expect(String(decoding: try read.encoded(), as: UTF8.self) == Self.canonical())
         }
@@ -120,7 +120,7 @@ struct CreatorCatalogExtensionTests {
             let read = try CreatorCatalog.decode(Self.document(#""profile":{"photo":\#(photo),"description":"d","x":[1]}"#))
             #expect(read.entries == [CreatorCatalogTests.entry()], "\(name)")
             #expect(read.issues == [.profile(.photo(error))], "\(name)")
-            #expect(read.profile?.photo == .absent)
+            #expect(read.profile.value?.photo == .absent)
             #expect(String(decoding: try read.encoded(), as: UTF8.self)
                 == Self.canonical(middle: #""profile":{"description":"d","x":[1]},"#))
         }
@@ -131,17 +131,63 @@ struct CreatorCatalogExtensionTests {
         var catalog = try CreatorCatalog.decode(Self.document(#""profile":{"photo":\#(photo)}"#))
         #expect(catalog.issues == [.profile(.photo(.unsupportedType))])
         catalog.remove(contentID: "rec-a")
-        catalog.profile?.description = "d"
+        var profile = try #require(catalog.profile.value)
+        profile.description = "d"
+        try catalog.setProfile(profile)
         #expect(String(decoding: try catalog.encoded(), as: UTF8.self)
             == Self.canonical(middle: #""profile":{"description":"d","photo":\#(photo)},"#, entries: ""))
     }
 
+    /// A profile a later version wrote for later readers never costs the catalog, is kept through an update byte for byte,
+    /// and is told from no profile. Setting or removing the profile leaves it alone until it is discarded by name.
+    @Test func anUnsupportedProfileIsReplacedOnlyOnPurpose() throws {
+        let object = #"{"critical":["x"],"description":"d","photo":{"type":7},"x":[1.0]}"#
+        let text = Self.canonical(before: #""critical":["profile"],"#, middle: #""profile":\#(object),"#)
+        var catalog = try CreatorCatalog.decode(Data(text.utf8))
+        #expect(catalog.entries == [CreatorCatalogTests.entry()])
+        #expect(catalog.issues == [.profile(.unsupportedCritical(0))])
+        #expect(catalog.profile != .absent)
+        #expect(catalog.profile.value == nil)
+        #expect(String(decoding: try catalog.encoded(), as: UTF8.self) == text)
+
+        for profile in [AccountProfile(description: "new"), nil] {
+            #expect(throws: CreatorCatalogError.unsupportedProfile) { try catalog.setProfile(profile) }
+        }
+        #expect(String(decoding: try catalog.encoded(), as: UTF8.self) == text)
+        catalog.remove(contentID: "rec-a")
+        #expect(String(decoding: try catalog.encoded(), as: UTF8.self)
+            == Self.canonical(before: #""critical":["profile"],"#, middle: #""profile":\#(object),"#, entries: ""))
+
+        catalog.discardUnsupportedProfile()
+        #expect(catalog.profile == .absent)
+        #expect(String(decoding: try catalog.encoded(), as: UTF8.self) == Self.canonical(entries: ""))
+        try catalog.setProfile(AccountProfile(description: "new"))
+        // Only an unsupported profile is discarded.
+        catalog.discardUnsupportedProfile()
+        #expect(catalog.profile.value?.description == "new")
+        try catalog.setProfile(AccountProfile(description: "newer"))
+        #expect(catalog.profile.value?.description == "newer")
+    }
+
+    @Test func aMalformedCriticalInAProfileNeverCostsTheCatalog() throws {
+        for list in AccountProfileTests.malformedCritical {
+            let read = try CreatorCatalog.decode(Self.document(#""profile":{"description":"d","photo":{},"x":1,"critical":\#(list)}"#))
+            #expect(read.issues == [.profile(.critical)], "\(list)")
+            #expect(read.entries == [CreatorCatalogTests.entry()])
+            guard case .unsupported = read.profile else {
+                Issue.record("\(list) is not unsupported")
+                continue
+            }
+            #expect(try CreatorCatalog.decode(read.encoded()) == read)
+        }
+    }
+
     @Test func encodingRefusesAProfileAReaderWouldChange() throws {
         var catalog = CreatorCatalog(owner: Self.owner, entries: [CreatorCatalogTests.entry()])
-        catalog.profile = AccountProfile(description: "\t")
+        try catalog.setProfile(AccountProfile(description: "\t"))
         #expect(throws: CreatorCatalogError.profile(.description(.controlCharacter))) { try catalog.encoded() }
         #expect(throws: CreatorCatalogError.profile(.description(.controlCharacter))) { try catalog.encodedIndex() }
-        catalog.profile = AccountProfile(photo: try EmbeddedImage(jpeg: JPEGFixture.jpeg(10, 20)))
+        try catalog.setProfile(AccountProfile(photo: try EmbeddedImage(jpeg: JPEGFixture.jpeg(10, 20))))
         #expect(throws: CreatorCatalogError.profile(.photo(.notSquare))) { try catalog.encoded() }
         // The document's own errors come first, as they do when it is read.
         catalog.upsert(CreatorCatalogTests.entry(version: 0))
@@ -157,7 +203,7 @@ struct CreatorCatalogExtensionTests {
         let members = #""zz":\#(Self.unknownValue),"links" : [ 1 , { "b" : 1, "a" : "\u0041\/" } ],"Aa":0,"profile":{"later":\#(Self.unknownValue)}"#
         var catalog = try CreatorCatalog.decode(Self.document(members))
         #expect(catalog.unknownKeys == ["Aa", "links", "zz"])
-        #expect(catalog.profile?.unknownKeys == ["later"])
+        #expect(catalog.profile.value?.unknownKeys == ["later"])
         #expect(catalog.issues.isEmpty)
         func expected(entries: String) -> String {
             #"{"Aa":0,"entries":[\#(entries)],"links":[1,{"a":"A/","b":1}],"owner":"\#(Self.owner)","profile":{"later":\#(Self.unknownValue)},"schema":"arkavo.creator-catalog/2","zz":\#(Self.unknownValue)}"#
@@ -233,12 +279,12 @@ struct CreatorCatalogExtensionTests {
     @Test func aCriticalProfileIsReadAndStaysCritical() throws {
         let text = Self.canonical(before: #""critical":["profile"],"#, middle: #""profile":{"description":"d"},"#)
         var catalog = try CreatorCatalog.decode(Data(text.utf8))
-        #expect(catalog.profile?.description == "d")
+        #expect(catalog.profile.value?.description == "d")
         #expect(catalog.unknownKeys.isEmpty)
         #expect(String(decoding: try catalog.encoded(), as: UTF8.self) == text)
         #expect(try catalog != CreatorCatalog.decode(Self.document(#""profile":{"description":"d"}"#)))
         // Without the key, `critical` can't name it, and one that names nothing is not written.
-        catalog.profile = nil
+        try catalog.setProfile(nil)
         #expect(String(decoding: try catalog.encoded(), as: UTF8.self) == Self.canonical())
         let none = try CreatorCatalog.decode(Self.document(#""critical":[]"#))
         #expect(String(decoding: try none.encoded(), as: UTF8.self) == Self.canonical())
@@ -254,7 +300,7 @@ struct CreatorCatalogExtensionTests {
     @Test func theIndexIgnoresTheProfileAndUnknownKeys() throws {
         let plain = try CreatorCatalog.decode(Self.document())
         let pointer = try CreatorCatalogTests.pointer2(indexHash: plain.canonicalIndexHash())
-        for members in [#""profile":{"description":"d"}"#, #""x":{"entries":[]}"#, #""profile":{"x":1},"critical":["profile"]"#,
+        for members in [#""profile":{"x":1,"critical":["x"]}"#, #""profile":{"description":"d"}"#, #""x":{"entries":[]}"#, #""profile":{"x":1},"critical":["profile"]"#,
                         #""profile":7"#] {
             let catalog = try CreatorCatalog.decode(Self.document(members))
             #expect(try catalog.canonicalIndexHash() == plain.canonicalIndexHash())
@@ -267,9 +313,9 @@ struct CreatorCatalogExtensionTests {
 
     /// Entries with the largest metadata, as many as fit, then one whose metadata brings the document to `size` or up to 3
     /// bytes less, base64url growing by 4 for 3.
-    static func catalog(filling size: Int, profile: AccountProfile? = nil) -> CreatorCatalog {
+    static func catalog(filling size: Int, profile: AccountProfile? = nil) throws -> CreatorCatalog {
         var catalog = CreatorCatalog(owner: owner)
-        catalog.profile = profile
+        try catalog.setProfile(profile)
         func upsert(_ index: Int, metadata: Int) {
             catalog.upsert(CreatorCatalog.Entry(contentID: "rec-\(1_000 + index)", version: 1, payloadHash: CreatorCatalogTests.hex(index),
                                                 payloadSize: 1, metadata: Data(count: metadata)))
@@ -287,20 +333,20 @@ struct CreatorCatalogExtensionTests {
         let profile = AccountProfile(description: String(repeating: "d", count: 1_000),
                                      photo: try EmbeddedImage(jpeg: JPEGFixture.jpeg(512, 512, size: 131_072)),
                                      banner: try EmbeddedImage(jpeg: JPEGFixture.jpeg(1_500, 500, size: 262_144)))
-        var catalog = Self.catalog(filling: CreatorCatalog.maxEncodedBytes, profile: profile)
+        var catalog = try Self.catalog(filling: CreatorCatalog.maxEncodedBytes, profile: profile)
         #expect((CreatorCatalog.maxEncodedBytes - 3...CreatorCatalog.maxEncodedBytes).contains(try catalog.encoded().count))
         // One more entry, or without the profile a much larger one, decides.
         catalog.upsert(CreatorCatalogTests.entry())
         #expect(throws: CreatorCatalogError.tooLarge) { try catalog.encoded() }
         #expect(throws: CreatorCatalogError.tooLarge) { try catalog.encodedIndex() }
         #expect(catalog.encodedSize > CreatorCatalog.maxEncodedBytes)
-        catalog.profile = nil
+        try catalog.setProfile(nil)
         #expect(try catalog.encoded().count < CreatorCatalog.maxEncodedBytes - 500_000)
     }
 
     /// A reader takes a document up to the envelope's own limit, and can check its index, though none that large is written.
     @Test func aReaderTakesMoreThanAWriterWrites() throws {
-        let catalog = Self.catalog(filling: CreatorCatalog.maxDocumentBytes)
+        let catalog = try Self.catalog(filling: CreatorCatalog.maxDocumentBytes)
         let data = try Self.documentOfThreeKeys(catalog)
         #expect((CreatorCatalog.maxDocumentBytes - 3...CreatorCatalog.maxDocumentBytes).contains(data.count))
         let read = try CreatorCatalog.decode(data)
@@ -313,23 +359,53 @@ struct CreatorCatalogExtensionTests {
         #expect(Self.error(Self.document(unknown)) == .tooLarge)
     }
 
-    /// The largest document written, sealed as an envelope with an ML-KEM-1024 key access object, is within the envelope's
-    /// limit with room for a longer policy or a second key access object.
-    @Test func theLargestDocumentFitsItsEnvelope() throws {
-        #expect(CreatorCatalog.maxEncodedBytes == 4_177_920)
+    /// `payload` sealed as the envelope and metadata TDFs are: one segment, one ML-KEM-1024 key access object.
+    static func seal(_ payload: Data, attributes: [String], mimeType: String) throws -> Data {
         let header: [UInt8] = [0x30, 0x82, 0x06, 0x32, 0x30, 0x0B, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04,
                                0x03, 0x03, 0x82, 0x06, 0x21, 0x00]
         let key = Data(header) + (try MLKEM1024.PrivateKey()).publicKey.rawRepresentation
-        let policy = #"{"uuid":"\#(CatalogPublicationCheckTests.envelopeID)","body":{"dataAttributes":[{"attribute":"\#(CatalogEnvelope.officialAttribute(subject: Self.owner))"}],"dissem":[]}}"#
+        let items = attributes.map { #"{"attribute":"\#($0)"}"# }.joined(separator: ",")
+        let policy = #"{"uuid":"\#(CatalogPublicationCheckTests.envelopeID)","body":{"dataAttributes":[\#(items)],"dissem":[]}}"#
         let configuration = TDFEncryptionConfiguration(
             kas: TDFKasInfo(url: try #require(URL(string: "https://kas.example.com/kas")),
                             publicKeyPEM: "-----BEGIN PUBLIC KEY-----\n\(key.base64EncodedString())\n-----END PUBLIC KEY-----",
                             kid: "mlkem-key-1", keyType: .mlkem1024),
-            policy: try TDFPolicy(json: Data(policy.utf8)), mimeType: CatalogEnvelope.mimeType)
-        let envelope = try TDFEncryptor().encrypt(plaintext: Data(count: CreatorCatalog.maxEncodedBytes),
-                                                  configuration: configuration).container.serializedData()
+            policy: try TDFPolicy(json: Data(policy.utf8)), mimeType: mimeType)
+        return try TDFEncryptor().encrypt(plaintext: payload, configuration: configuration).container.serializedData()
+    }
+
+    /// The largest document written, sealed as an envelope, is within the envelope's limit with room for a longer policy or
+    /// a second key access object.
+    @Test func theLargestDocumentFitsItsEnvelope() throws {
+        #expect(CreatorCatalog.maxEncodedBytes == 4_177_920)
+        let envelope = try Self.seal(Data(count: CreatorCatalog.maxEncodedBytes),
+                                     attributes: [CatalogEnvelope.officialAttribute(subject: Self.owner)],
+                                     mimeType: CatalogEnvelope.mimeType)
         let overhead = envelope.count - CreatorCatalog.maxEncodedBytes
         #expect((3_000...4_096).contains(overhead), "\(overhead) bytes")
         #expect(envelope.count <= CatalogEnvelope.maxBytes)
+    }
+
+    /// The table at `maxEncodedBytes`: a metadata TDF sealed here, the entry that carries it, and how many fit without a
+    /// profile and with one of 525,388 bytes. A sealed size varies by some tens of bytes, since the manifest escapes each
+    /// slash in the base64 of its random values.
+    @Test(arguments: [(1, 3_828, 5_288, 790, 690), (3, 4_141, 5_706, 732, 640), (32, 8_726, 11_819, 353, 309)])
+    func entriesThatFit(_ attributes: Int, _ metadata: Int, _ entry: Int, _ without: Int, _ with: Int) throws {
+        let names = (0..<attributes).map { "https://patreon.example.com/attr/campaign/value/1234567\($0)" }
+        let payload = try CatalogEntryMetadata(
+            contentID: Self.owner, version: 1, payloadHash: String(repeating: "1", count: 64),
+            title: String(repeating: "t", count: 40), publishedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            attributeFQNs: names).encoded()
+        let sealed = try Self.seal(payload, attributes: names, mimeType: CatalogEntryMetadata.mimeType)
+        #expect(abs(sealed.count - metadata) <= 64, "\(sealed.count) bytes")
+
+        var catalog = CreatorCatalog(owner: Self.owner)
+        let empty = catalog.encodedSize
+        catalog.upsert(CreatorCatalog.Entry(contentID: Self.owner, version: 1, payloadHash: String(repeating: "1", count: 64),
+                                            payloadSize: 123_456_789, metadata: Data(count: metadata)))
+        // With the comma that follows it.
+        #expect(catalog.encodedSize - empty + 1 == entry)
+        #expect((CreatorCatalog.maxEncodedBytes - empty + 1) / entry == without)
+        #expect((CreatorCatalog.maxEncodedBytes - empty + 1 - 525_399) / entry == with)
     }
 }

@@ -122,8 +122,20 @@ struct CatalogVectorTests {
             "profile with fields that are left out": [
                 .profile(.description(.blank)), .profile(.photo(.metadata)), .profile(.banner(.encoding)),
             ],
+            "profile photo with a color profile": [.profile(.photo(.metadata))],
+            "profile photo with a JFIF thumbnail": [.profile(.photo(.metadata))],
+            "profile photo with a byte after its JFIF header": [.profile(.photo(.metadata))],
+            "profile photo with a JFXX thumbnail": [.profile(.photo(.metadata))],
+            "profile critical names an unknown key": [.profile(.unsupportedCritical(1))],
+            "profile critical names an absent key": [.profile(.critical)],
+            "profile critical names itself": [.profile(.critical)],
+            "profile critical names a key twice": [.profile(.critical)],
+            "profile critical holds a number": [.profile(.critical)],
+            "profile critical not an array": [.profile(.critical)],
         ])
-        let profile = Self.vectors.first { $0.name == "profile" }.flatMap { try? CreatorCatalog.decode($0.bytes).profile }
+        let profile = Self.vectors.first { $0.name == "profile" }.flatMap {
+            try? CreatorCatalog.decode($0.bytes).profile.value
+        }
         #expect(profile?.photo.image?.width == 16)
         #expect(profile?.banner.image?.height == 500)
     }

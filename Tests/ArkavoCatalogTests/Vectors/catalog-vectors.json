@@ -1,5 +1,5 @@
 {
- "description": "ArkavoCatalog's shared vectors. `document` is an arkavo.creator-catalog/2 document, the decrypted payload of the catalog envelope; each entry carries its metadata TDF as base64url `metadata`. It needs `schema`, `owner` and `entries`; any other key is optional, and a reader that doesn't know it ignores it and keeps it, unless `critical`, an array of the document's other keys, names it, which refuses the document. What is wrong with the optional `profile` never refuses the document. `index` is the clear entry list a /2 publish sends to the node (PUT /v2/catalogs `index`), without metadata. An `index` vector may also carry `indexHash`: the lowercase hex SHA-256 of its canonical form, which a /2 pointer signs (entries sorted by the UTF-8 bytes of contentID, each written as {\"contentID\",\"version\",\"payloadHash\",\"payloadSize\"} in that key order, joined with commas inside [ ], no whitespace; built from the parsed entries, so the vector's own key and entry order don't matter). `metadata` is the decrypted payload of an entry's metadata TDF. `pointer` is an arkavo.catalog-pointer/2, a JSON object of exactly seven keys, indexHash among them (64 lowercase hex, the SHA-256 of the canonical index), or an arkavo.catalog-pointer/1, exactly the other six keys; a /2 without indexHash or a /1 with one is invalid. A writer puts indexHash between catalogSize and issuedAt, but key order is free: a reader accepts the keys in any order. catalogSize is the envelope's. A pointer or an index entry is a JSON object: the same values as a JSON array are invalid. Each vector is UTF-8 `text`, or `base64` for bytes that are not valid UTF-8 or carry a byte-order mark. `valid` says whether a reader accepts it.",
+ "description": "ArkavoCatalog's shared vectors. `document` is an arkavo.creator-catalog/2 document, the decrypted payload of the catalog envelope; each entry carries its metadata TDF as base64url `metadata`. It needs `schema`, `owner` and `entries`; any other key is optional, and a reader that doesn't know it ignores it and keeps it, unless `critical`, an array of the document's other keys, names it, which refuses the document. What is wrong with the optional `profile` never refuses the document. A field of it that breaks a rule is left out. When its own `critical`, an array of the profile's other keys, names one the reader doesn't know or is malformed, the whole profile is kept but not shown. `index` is the clear entry list a /2 publish sends to the node (PUT /v2/catalogs `index`), without metadata. An `index` vector may also carry `indexHash`: the lowercase hex SHA-256 of its canonical form, which a /2 pointer signs (entries sorted by the UTF-8 bytes of contentID, each written as {\"contentID\",\"version\",\"payloadHash\",\"payloadSize\"} in that key order, joined with commas inside [ ], no whitespace; built from the parsed entries, so the vector's own key and entry order don't matter). `metadata` is the decrypted payload of an entry's metadata TDF. `pointer` is an arkavo.catalog-pointer/2, a JSON object of exactly seven keys, indexHash among them (64 lowercase hex, the SHA-256 of the canonical index), or an arkavo.catalog-pointer/1, exactly the other six keys; a /2 without indexHash or a /1 with one is invalid. A writer puts indexHash between catalogSize and issuedAt, but key order is free: a reader accepts the keys in any order. catalogSize is the envelope's. A pointer or an index entry is a JSON object: the same values as a JSON array are invalid. Each vector is UTF-8 `text`, or `base64` for bytes that are not valid UTF-8 or carry a byte-order mark. `valid` says whether a reader accepts it.",
  "vectors": [
   {
    "kind": "document",
@@ -162,6 +162,84 @@
    "name": "profile with fields that are left out",
    "valid": true,
    "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"description\":\"\",\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4QAIRXhpZgAA_9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB_8AACwgAEAAQAQERAP_EABMAAAAAAAAAAAAAAAAAAAAAAP_aAAgBAQAAPwASNP_Z\"},\"banner\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2Q==\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with JFIF and Adobe headers",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4AAQSkZJRgABAQAASABIAAD_7gAOQWRvYmUAZAAAAAAB_9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB_8AACwgAEAAQAQERAP_EABMAAAAAAAAAAAAAAAAAAAAAAP_aAAgBAQAAPwASNP_Z\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a color profile",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4gARSUNDX1BST0ZJTEUAAQF4_9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB_8AACwgAEAAQAQERAP_EABMAAAAAAAAAAAAAAAAAAAAAAP_aAAgBAQAAPwASNP_Z\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a JFIF thumbnail",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4AATSkZJRgABAQAASABIAQEHBwf_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCAAQABABAREA_8QAEwAAAAAAAAAAAAAAAAAAAAAA_9oACAEBAAA_ABI0_9k\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a byte after its JFIF header",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4AARSkZJRgABAQAASABIAAAA_9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB_8AACwgAEAAQAQERAP_EABMAAAAAAAAAAAAAAAAAAAAAAP_aAAgBAQAAPwASNP_Z\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a JFXX thumbnail",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_4AAQSkZJRgABAQAASABIAAD_4AANSkZYWAATAQEHBwf_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCAAQABABAREA_8QAEwAAAAAAAAAAAAAAAAAAAAAA_9oACAEBAAA_ABI0_9k\"}}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical names its known keys",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"description\":\"d\",\"critical\":[\"description\"]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical empty",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"critical\":[]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical names an unknown key",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"description\":\"d\",\"x\":{\"a\":1.0},\"critical\":[\"description\",\"x\"]},\"critical\":[\"profile\"]}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical names an absent key",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"critical\":[\"photo\"]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical names itself",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"critical\":[\"critical\"]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical names a key twice",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"x\":1,\"critical\":[\"x\",\"x\"]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical holds a number",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"x\":1,\"critical\":[\"x\",7]}}"
+  },
+  {
+   "kind": "document",
+   "name": "profile critical not an array",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"x\":1,\"critical\":\"x\"}}"
   },
   {
    "kind": "document",

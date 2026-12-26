@@ -7,9 +7,18 @@ enum JPEGFixture {
         return [0xFF, marker, UInt8(length >> 8), UInt8(length & 0xFF)] + payload
     }
 
-    static let jfif = segment(0xE0, Array("JFIF\0".utf8) + [1, 1, 0, 0, 72, 0, 72, 0, 0])
-    static let jfxx = segment(0xE0, Array("JFXX\0".utf8) + [0x10, 0xFF, 0xD8, 0xFF, 0xD9])
-    static let icc = segment(0xE2, Array("ICC_PROFILE\0".utf8) + [1, 1, 7, 7, 7])
+    /// The identifier, version 1.1, no units, two densities, then the thumbnail: its size and `pixels`.
+    static func jfif(_ width: UInt8 = 0, _ height: UInt8 = 0, pixels: [UInt8] = []) -> [UInt8] {
+        segment(0xE0, Array("JFIF\0".utf8) + [1, 1, 0, 0, 72, 0, 72, width, height] + pixels)
+    }
+
+    static let jfif = jfif()
+    /// The three forms of a JFXX thumbnail: a JPEG, which here has Exif of its own, one byte a pixel with a palette, and
+    /// three bytes a pixel.
+    static let jfxxJPEG = segment(0xE0, Array("JFXX\0".utf8) + [0x10] + [UInt8](jpeg(8, 8, segments: [exif])))
+    static let jfxxPalette = segment(0xE0, Array("JFXX\0".utf8) + [0x11, 1, 1] + [UInt8](repeating: 0, count: 768) + [0])
+    static let jfxxRGB = segment(0xE0, Array("JFXX\0".utf8) + [0x13, 1, 1, 9, 9, 9])
+    static let icc = segment(0xE2, Array("ICC_PROFILE\0".utf8) + [1, 1] + Array("Someone's display".utf8))
     static let adobe = segment(0xEE, Array("Adobe".utf8) + [0, 100, 0, 0, 0, 0, 1])
     static let exif = segment(0xE1, Array("Exif\0\0MM\0*GPSLatitude".utf8))
     static let xmp = segment(0xE1, Array("http://ns.adobe.com/xap/1.0/\0<x/>".utf8))

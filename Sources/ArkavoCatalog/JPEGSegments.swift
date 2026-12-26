@@ -13,16 +13,28 @@ import Foundation
 ///   marker that has no place there.
 ///
 /// It lists, without refusing, what may not stay in an embedded image: every APPn segment off the allow-list, every
-/// comment, and any bytes after EOI. The allow-list is APP0 `JFIF` or `JFXX`, APP2 `ICC_PROFILE`, and the 12-byte APP14
-/// `Adobe`. A profile may span any number of APP2 chunks; their numbering is not checked. A restart interval (DRI) and
-/// restart markers are allowed, and are not checked against each other.
+/// comment, and any bytes after EOI. The allow-list is two segments of a fixed size, which have no room for anything else:
+/// - APP0 `JFIF`: a payload of exactly 14 bytes whose thumbnail is 0 by 0. A thumbnail can show the picture before it was
+///   cropped, or carry metadata of its own, so `JFXX`, which exists to hold one, is not allowed.
+/// - APP14 `Adobe`: a payload of exactly 12 bytes, which says how the components are to be read.
+///
+/// APP2 color profiles are not allowed: one can name a display, its owner or a date in free text.
+///
+/// A restart interval (DRI) and restart markers are allowed, and are not checked against each other.
 struct JPEGSegments {
     let width: Int
     let height: Int
-    /// The segments off the allow-list, in order, each from its first `FF` to its last byte.
-    private(set) var disallowed: [Range<Int>] = []
+    /// The segments off the allow-list, in order.
+    private(set) var disallowed: [Disallowed] = []
     /// The offset after EOI.
     let end: Int
+
+    struct Disallowed {
+        /// From the segment's first `FF` to its last byte.
+        let range: Range<Int>
+        /// The segment that may stand in its place: the header of a JFIF segment that holds more, and nothing for any other.
+        let replacement: [UInt8]
+    }
 
     init(_ bytes: [UInt8]) throws(EmbeddedImageError) {
         guard bytes.starts(with: [0xFF, 0xD8]) else { throw .notJPEG }
@@ -54,7 +66,9 @@ struct JPEGSegments {
                 hasScan = true
                 guard Self.skipScan(in: bytes, from: &index) else { throw .malformedJPEG }
             case 0xE0...0xEF, 0xFE:
-                if !Self.isAllowed(marker, payload) { disallowed.append(start..<index) }
+                if !Self.isAllowed(marker, payload) {
+                    disallowed.append(Disallowed(range: start..<index, replacement: Self.replacement(marker, payload)))
+                }
             default: throw .malformedJPEG
             }
         }
@@ -81,11 +95,23 @@ struct JPEGSegments {
         }
     }
 
+    /// A JFIF header: the identifier, the version, the units and the two densities, then the thumbnail's width and height,
+    /// which its pixels follow.
+    private static let jfifSize = 14
+
+    private static func isJFIF(_ payload: ArraySlice<UInt8>) -> Bool {
+        payload.starts(with: "JFIF\0".utf8) && payload.count >= jfifSize
+    }
+
+    /// The header of a JFIF segment with a 0 by 0 thumbnail and nothing after it.
+    private static func replacement(_ marker: UInt8, _ payload: ArraySlice<UInt8>) -> [UInt8] {
+        guard marker == 0xE0, isJFIF(payload) else { return [] }
+        return [0xFF, 0xE0, 0, UInt8(jfifSize + 2)] + payload.prefix(jfifSize - 2) + [0, 0]
+    }
+
     private static func isAllowed(_ marker: UInt8, _ payload: ArraySlice<UInt8>) -> Bool {
         switch marker {
-        case 0xE0: payload.starts(with: "JFIF\0".utf8) || payload.starts(with: "JFXX\0".utf8)
-        // The identifier, then the chunk's number and the number of chunks.
-        case 0xE2: payload.starts(with: "ICC_PROFILE\0".utf8) && payload.count >= 14
+        case 0xE0: isJFIF(payload) && payload.count == jfifSize && payload.suffix(2).elementsEqual([0, 0])
         case 0xEE: payload.starts(with: "Adobe".utf8) && payload.count == 12
         default: false
         }
