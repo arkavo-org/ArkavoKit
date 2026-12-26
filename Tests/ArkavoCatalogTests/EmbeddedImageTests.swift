@@ -1,0 +1,241 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import ArkavoCatalog
+
+struct EmbeddedImageTests {
+    typealias Fixture = JPEGFixture
+
+    static func error(_ jpeg: Data) -> EmbeddedImageError? {
+        do {
+            _ = try EmbeddedImage(jpeg: jpeg)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    // MARK: What passes
+
+    @Test func theSizeComesFromTheFrameHeader() throws {
+        let image = try EmbeddedImage(jpeg: Fixture.jpeg(1_500, 300))
+        #expect(image.type == "image/jpeg")
+        #expect(image.width == 1_500)
+        #expect(image.height == 300)
+        #expect(image.data == Fixture.jpeg(1_500, 300))
+        #expect(image.unknownKeys.isEmpty)
+    }
+
+    @Test(arguments: [0xC0, 0xC1, 0xC2] as [UInt8], [1, 3] as [UInt8])
+    func oneHuffmanFrameOfOneOrThreeComponentsPasses(_ marker: UInt8, _ components: UInt8) throws {
+        let frame = Fixture.frame(8, 8, marker: marker, components: components)
+        let file = [0xFF, 0xD8] + frame + Fixture.scanHeader(components: components) + Fixture.scanData + [0xFF, 0xD9]
+        #expect(Self.error(Data(file)) == nil)
+    }
+
+    /// JFIF, JFXX, a profile in several chunks, Adobe, a restart interval, fill bytes and a second scan.
+    @Test func theAllowedSegmentsPass() {
+        let segments = [Fixture.jfif, Fixture.jfxx, Fixture.icc, Fixture.icc, Fixture.icc, Fixture.adobe,
+                        Fixture.restartInterval, [0xFF, 0xFF] + Fixture.icc]
+        let secondScan = Fixture.huffman + Fixture.scanHeader(components: 1) + Fixture.scanData + [0xFF, 0xFF, 0xD1, 0x22]
+        #expect(Self.error(Fixture.jpeg(segments: segments, afterScan: [secondScan])) == nil)
+        #expect(Self.error(Fixture.jpeg(segments: [])) == nil)
+    }
+
+    // MARK: What is refused
+
+    @Test func otherFormatsAreNotJPEG() {
+        for bytes in [[], [0xFF], [0x89, 0x50, 0x4E, 0x47], [0xD8, 0xFF], Array("GIF89a".utf8)] as [[UInt8]] {
+            #expect(Self.error(Data(bytes)) == .notJPEG)
+        }
+    }
+
+    /// Cut anywhere after SOI, the file no longer has an end.
+    @Test func aTruncatedFileIsMalformed() {
+        let file = Fixture.jpeg(segments: [Fixture.jfif, Fixture.exif])
+        for count in 2..<file.count {
+            #expect(Self.error(file.prefix(count)) == .malformedJPEG, "\(count) bytes")
+        }
+    }
+
+    @Test func aFileThatDoesNotWalkIsMalformed() {
+        let scan = Fixture.scanHeader() + Fixture.scanData
+        let frame = Fixture.frame(8, 8)
+        let files: [(String, [UInt8])] = [
+            ("nothing between SOI and EOI", []),
+            ("no scan", frame),
+            ("no frame", scan),
+            ("a scan before the frame", scan + frame),
+            ("bytes between segments", frame + [0x00] + scan),
+            ("a segment of length 1", [0xFF, 0xE0, 0x00, 0x01] + frame + scan),
+            ("a second SOI", [0xFF, 0xD8] + frame + scan),
+            ("a restart marker outside a scan", [0xFF, 0xD0] + frame + scan),
+            ("a reserved marker", Fixture.segment(0xF0, [0]) + frame + scan),
+            ("a scan of more components than the frame", Fixture.frame(8, 8, components: 1) + scan),
+            ("a scan header of the wrong length", frame + Fixture.segment(0xDA, [1, 1, 0, 0, 63]) + Fixture.scanData),
+            ("a stuffed zero after a fill byte", frame + scan + [0xFF, 0xFF, 0x00]),
+            ("a restart interval of 3 bytes", Fixture.segment(0xDD, [0, 8, 0]) + frame + scan),
+            ("no width", Fixture.frame(0, 8) + scan),
+            ("no height", Fixture.frame(8, 0) + scan),
+            ("a frame header of the wrong length", Fixture.segment(0xC0, [8, 0, 8, 0, 8, 3, 1, 0x11, 0]) + scan),
+        ]
+        for (name, body) in files {
+            #expect(Self.error(Data([0xFF, 0xD8] + body + [0xFF, 0xD9])) == .malformedJPEG, "\(name)")
+        }
+    }
+
+    @Test func otherFramesAreUnsupported() {
+        for marker in [0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF] as [UInt8] {
+            #expect(Self.error(Fixture.jpeg(frame: Fixture.frame(8, 8, marker: marker))) == .unsupportedFrame, "\(marker)")
+        }
+        #expect(Self.error(Fixture.jpeg(frame: Fixture.frame(8, 8, marker: 0xC1, precision: 12))) == .unsupportedFrame)
+        for components in [0, 2, 4] as [UInt8] {
+            #expect(Self.error(Fixture.jpeg(frame: Fixture.frame(8, 8, components: components))) == .unsupportedFrame)
+        }
+        // A second frame, arithmetic conditioning, and a DNL that gives another height after the scan.
+        #expect(Self.error(Fixture.jpeg(frame: Fixture.frame(8, 8) + Fixture.frame(8, 8))) == .unsupportedFrame)
+        #expect(Self.error(Fixture.jpeg(segments: [Fixture.segment(0xCC, [0, 1])])) == .unsupportedFrame)
+        #expect(Self.error(Fixture.jpeg(afterScan: [Fixture.segment(0xDC, [0xFF, 0xFF])])) == .unsupportedFrame)
+    }
+
+    /// Everything off the allow-list, wherever it stands: every APPn number, look-alikes of the allowed ones, comments and
+    /// bytes after EOI.
+    static let notAllowed: [(String, Data)] = {
+        let other = (0xE0...0xEF as ClosedRange<UInt8>).map { ("APP\($0 - 0xE0)", Fixture.segment($0, Array("Other\0".utf8))) }
+        let segments = other + [
+            ("Exif", Fixture.exif), ("XMP", Fixture.xmp), ("Photoshop", Fixture.photoshop), ("comment", Fixture.comment),
+            ("MPF", Fixture.multiPicture), ("JFIF in APP1", Fixture.segment(0xE1, Array("JFIF\0".utf8))),
+            ("JFIF without its zero", Fixture.segment(0xE0, Array("JFIF".utf8))),
+            ("ICC without a chunk number", Fixture.segment(0xE2, Array("ICC_PROFILE\0".utf8))),
+            ("Adobe with more after it", Fixture.segment(0xEE, Array("Adobe".utf8) + [UInt8](repeating: 0, count: 8))),
+        ]
+        return segments.map { ($0.0, Fixture.jpeg(segments: [Fixture.jfif, $0.1])) }
+            + segments.map { ("\($0.0) after the scan", Fixture.jpeg(afterScan: [$0.1])) }
+            + [("trailing bytes", Fixture.jpeg() + Data([0])), ("a second file", Fixture.jpeg() + Fixture.jpeg())]
+    }()
+
+    @Test func metadataIsRefusedAndRemoved() throws {
+        #expect(Self.notAllowed.count == 52)
+        for (name, file) in Self.notAllowed {
+            #expect(Self.error(file) == .metadata, "\(name)")
+            // What is left is exactly the file without it.
+            let expected = name.contains("after the scan") || name == "trailing bytes" || name == "a second file"
+                ? Fixture.jpeg() : Fixture.jpeg(segments: [Fixture.jfif])
+            #expect(try EmbeddedImage.removingMetadata(fromJPEG: file) == expected, "\(name)")
+        }
+    }
+
+    // MARK: Removing metadata
+
+    @Test func removingMetadataKeepsEverythingElseByteForByte() throws {
+        let kept = [Fixture.jfif, Fixture.jfxx, Fixture.icc, Fixture.icc, Fixture.adobe, Fixture.restartInterval]
+        let clean = Fixture.jpeg(200, 100, segments: kept, afterScan: [Fixture.huffman])
+        #expect(try EmbeddedImage.removingMetadata(fromJPEG: clean) == clean)
+        let dirty = [Fixture.exif, Fixture.jfif, Fixture.xmp, [0xFF, 0xFF] + Fixture.comment, Fixture.jfxx, Fixture.icc,
+                     Fixture.photoshop, Fixture.icc, Fixture.adobe, Fixture.multiPicture, Fixture.restartInterval]
+        let file = Fixture.jpeg(200, 100, segments: dirty, afterScan: [Fixture.comment, Fixture.huffman, Fixture.exif])
+            + Fixture.jpeg()
+        #expect(try EmbeddedImage.removingMetadata(fromJPEG: file) == clean)
+        // A slice of a larger buffer, whose indices don't start at 0.
+        #expect(try EmbeddedImage.removingMetadata(fromJPEG: (Data([1, 2, 3]) + file).dropFirst(3)) == clean)
+        #expect(try EmbeddedImage(jpeg: (Data([1, 2, 3]) + clean).dropFirst(3)).width == 200)
+    }
+
+    @Test func removingMetadataRefusesWhatIsNotASupportedJPEG() {
+        let cases: [(Data, EmbeddedImageError)] = [
+            (Data(), .notJPEG), (Fixture.jpeg(segments: [Fixture.exif]).dropLast(), .malformedJPEG),
+            (Fixture.jpeg(frame: Fixture.frame(8, 8, components: 4)), .unsupportedFrame),
+        ]
+        for (file, error) in cases {
+            #expect(throws: error) { try EmbeddedImage.removingMetadata(fromJPEG: file) }
+        }
+    }
+
+    /// Whatever byte is wrong, a file is either refused the same way by both, or what is left of it passes.
+    @Test func whatIsLeftAlwaysPasses() throws {
+        let file = Fixture.jpeg(segments: [Fixture.exif, Fixture.jfif, Fixture.icc], afterScan: [Fixture.comment]) + Data([1])
+        var refused = 0
+        for index in file.indices {
+            for value in [0x00, 0x01, 0x7F, 0xC0, 0xC4, 0xD0, 0xD9, 0xDA, 0xE1, 0xFF] as [UInt8] {
+                var changed = file
+                changed[index] = value
+                do throws(EmbeddedImageError) {
+                    let clean = try EmbeddedImage.removingMetadata(fromJPEG: changed)
+                    #expect(Self.error(clean) == nil, "\(value) at \(index)")
+                } catch {
+                    refused += 1
+                    #expect(Self.error(changed) == error, "\(value) at \(index)")
+                }
+            }
+        }
+        #expect(refused > 100)
+    }
+
+    /// An image drawn and encoded here by ImageIO, which writes Exif into every JPEG: refused as it is, accepted once the
+    /// metadata is removed, and still drawn the same, with its color profile.
+    @Test(arguments: [false, true])
+    func whatImageIOEncodesPassesOnceItsMetadataIsRemoved(_ progressive: Bool) throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let context = try #require(CGContext(data: nil, width: 512, height: 512, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        for step in 0..<64 {
+            context.setFillColor(red: CGFloat(step) / 64, green: 0.3, blue: 1 - CGFloat(step) / 64, alpha: 1)
+            context.fill(CGRect(x: step * 8, y: 0, width: 8, height: 512 - step * 4))
+        }
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil))
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 0.8,
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 12.5, kCGImagePropertyGPSLatitudeRef: "N"],
+            kCGImagePropertyJFIFDictionary: [kCGImagePropertyJFIFIsProgressive: progressive],
+        ]
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), properties as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        let encoded = output as Data
+
+        #expect(Self.error(encoded) == .metadata)
+        let clean = try EmbeddedImage.removingMetadata(fromJPEG: encoded)
+        #expect(clean.count < encoded.count)
+        let image = try EmbeddedImage(jpeg: clean)
+        #expect(image.width == 512)
+        #expect(image.height == 512)
+        #expect(throws: Never.self) { try AccountProfile.photoLimits.check(image) }
+
+        func draw(_ jpeg: Data) throws -> (pixels: Data?, profile: String?, gps: Any?) {
+            let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            return (image.dataProvider?.data as Data?, properties?[kCGImagePropertyProfileName] as? String,
+                    properties?[kCGImagePropertyGPSDictionary])
+        }
+        let before = try draw(encoded), after = try draw(clean)
+        #expect(before.gps != nil)
+        #expect(after.gps == nil)
+        #expect(before.pixels != nil)
+        #expect(before.pixels == after.pixels)
+        #expect(before.profile != nil)
+        #expect(before.profile == after.profile)
+    }
+
+    // MARK: Limits
+
+    @Test func limitsAreCheckedInOrder() throws {
+        let limits = EmbeddedImage.Limits(maxWidth: 100, maxHeight: 50, maxBytes: 2_000, isSquare: true)
+        func error(_ width: Int, _ height: Int, size: Int = 2_000) throws -> EmbeddedImageError? {
+            let image = try EmbeddedImage(jpeg: Fixture.jpeg(width, height, size: size))
+            do {
+                try limits.check(image)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(try error(50, 50) == nil)
+        #expect(try error(101, 200, size: 2_001) == .tooManyBytes)
+        #expect(try error(101, 50) == .dimensions)
+        #expect(try error(51, 51) == .dimensions)
+        #expect(try error(100, 50) == .notSquare)
+    }
+}

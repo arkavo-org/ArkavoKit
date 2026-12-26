@@ -1,0 +1,117 @@
+import Foundation
+
+/// The segments of one JPEG file (ITU-T T.81), walked marker by marker from the first byte to the end-of-image marker.
+/// Nothing is decoded: the frame's size comes from its header, and entropy-coded data is only searched for the marker
+/// that ends it.
+///
+/// The walk refuses what an `EmbeddedImage` may not be:
+/// - `.notJPEG`: the bytes don't start with SOI (`FF D8`).
+/// - `.unsupportedFrame`: anything but one 8-bit frame of 1 or 3 components, baseline, extended sequential or
+///   progressive with Huffman coding (SOF0, SOF1, SOF2). Arithmetic-coded, lossless and hierarchical frames, a second
+///   frame, and a DNL segment, which can change the frame's height, are refused.
+/// - `.malformedJPEG`: a segment that runs past the end, a missing frame, scan or EOI, a zero width or height, or a
+///   marker that has no place there.
+///
+/// It lists, without refusing, what may not stay in an embedded image: every APPn segment off the allow-list, every
+/// comment, and any bytes after EOI. The allow-list is APP0 `JFIF` or `JFXX`, APP2 `ICC_PROFILE`, and the 12-byte APP14
+/// `Adobe`. A profile may span any number of APP2 chunks; their numbering is not checked. A restart interval (DRI) and
+/// restart markers are allowed, and are not checked against each other.
+struct JPEGSegments {
+    let width: Int
+    let height: Int
+    /// The segments off the allow-list, in order, each from its first `FF` to its last byte.
+    private(set) var disallowed: [Range<Int>] = []
+    /// The offset after EOI.
+    let end: Int
+
+    init(_ bytes: [UInt8]) throws(EmbeddedImageError) {
+        guard bytes.starts(with: [0xFF, 0xD8]) else { throw .notJPEG }
+        var frame: Frame?
+        var hasScan = false
+        var index = 2
+        while true {
+            let start = index
+            guard let marker = Self.marker(in: bytes, at: &index) else { throw .malformedJPEG }
+            if marker == 0xD9 { break }
+            // Every other marker that may stand here starts a segment: two bytes of length, which count themselves.
+            guard bytes.count - index >= 2 else { throw .malformedJPEG }
+            let length = Int(bytes[index]) << 8 | Int(bytes[index + 1])
+            guard length >= 2, bytes.count - index >= length else { throw .malformedJPEG }
+            let payload = bytes[index + 2..<index + length]
+            index += length
+            switch marker {
+            case 0xC0, 0xC1, 0xC2:
+                guard frame == nil else { throw .unsupportedFrame }
+                frame = try Frame(payload)
+            // Lossless, hierarchical and arithmetic-coded frames, arithmetic conditioning, DNL, DHP and EXP.
+            case 0xC3, 0xC5...0xC7, 0xC9...0xCF, 0xDC, 0xDE, 0xDF: throw .unsupportedFrame
+            // Huffman and quantization tables.
+            case 0xC4, 0xDB: break
+            case 0xDD: guard payload.count == 2 else { throw .malformedJPEG }
+            case 0xDA:
+                guard let frame, let components = payload.first.map(Int.init), (1...frame.components).contains(components),
+                      payload.count == 4 + 2 * components else { throw .malformedJPEG }
+                hasScan = true
+                guard Self.skipScan(in: bytes, from: &index) else { throw .malformedJPEG }
+            case 0xE0...0xEF, 0xFE:
+                if !Self.isAllowed(marker, payload) { disallowed.append(start..<index) }
+            default: throw .malformedJPEG
+            }
+        }
+        guard let frame, hasScan else { throw .malformedJPEG }
+        width = frame.width
+        height = frame.height
+        end = index
+    }
+
+    private struct Frame {
+        let width: Int
+        let height: Int
+        let components: Int
+
+        /// Sample precision, height, width, the number of components, then three bytes for each.
+        init(_ payload: ArraySlice<UInt8>) throws(EmbeddedImageError) {
+            let fields = Array(payload)
+            guard fields.count >= 6 else { throw .malformedJPEG }
+            components = Int(fields[5])
+            guard fields[0] == 8, components == 1 || components == 3 else { throw .unsupportedFrame }
+            height = Int(fields[1]) << 8 | Int(fields[2])
+            width = Int(fields[3]) << 8 | Int(fields[4])
+            guard fields.count == 6 + 3 * components, width > 0, height > 0 else { throw .malformedJPEG }
+        }
+    }
+
+    private static func isAllowed(_ marker: UInt8, _ payload: ArraySlice<UInt8>) -> Bool {
+        switch marker {
+        case 0xE0: payload.starts(with: "JFIF\0".utf8) || payload.starts(with: "JFXX\0".utf8)
+        // The identifier, then the chunk's number and the number of chunks.
+        case 0xE2: payload.starts(with: "ICC_PROFILE\0".utf8) && payload.count >= 14
+        case 0xEE: payload.starts(with: "Adobe".utf8) && payload.count == 12
+        default: false
+        }
+    }
+
+    /// The marker at `index`, which moves past it: `FF`, any number of `FF` fill bytes, then the marker's code.
+    private static func marker(in bytes: [UInt8], at index: inout Int) -> UInt8? {
+        guard index < bytes.count, bytes[index] == 0xFF else { return nil }
+        while index < bytes.count, bytes[index] == 0xFF { index += 1 }
+        guard index < bytes.count else { return nil }
+        defer { index += 1 }
+        return bytes[index]
+    }
+
+    /// Moves `index` over entropy-coded data to the marker that ends it. A stuffed `FF 00` and the restart markers are
+    /// part of the data. False when the data has no end.
+    private static func skipScan(in bytes: [UInt8], from index: inout Int) -> Bool {
+        while let start = bytes[index...].firstIndex(of: 0xFF) {
+            index = start
+            guard let marker = marker(in: bytes, at: &index) else { return false }
+            let isStuffing = marker == 0x00 && index == start + 2
+            guard isStuffing || (0xD0...0xD7).contains(marker) else {
+                index = start
+                return true
+            }
+        }
+        return false
+    }
+}

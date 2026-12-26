@@ -25,6 +25,10 @@ indirect enum StrictJSON: Equatable, Sendable, CustomStringConvertible, CustomDe
         var string: String {
             String(decoding: bytes, as: UTF8.self)
         }
+
+        static func precedes(_ lhs: Key, _ rhs: Key) -> Bool {
+            lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
+        }
     }
 
     case object([Key: StrictJSON])
