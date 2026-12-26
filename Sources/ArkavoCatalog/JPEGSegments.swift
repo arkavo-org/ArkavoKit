@@ -13,7 +13,7 @@ import Foundation
 ///   scan can take as little as 10 bytes, so the limit on the file's size doesn't bound that work.
 /// - `.malformedJPEG`: a segment that runs past the end, a missing frame or EOI, a zero width or height, a marker that has
 ///   no place there, a table that is not exactly one or that a scan needs and the file doesn't have, a quantization table
-///   that changes after a scan used it, two `Adobe` headers with different color transforms, or scans that don't make up one
+///   that changes after a scan used it (`Definitions`), two `Adobe` headers with different color transforms, or scans that don't make up one
 ///   picture (`Progress`).
 ///
 /// It lists, without refusing, what may not stay in an embedded image and can go without changing the picture:
@@ -23,7 +23,7 @@ import Foundation
 ///   - APP14 `Adobe`: a payload of exactly 12 bytes, which says how the components are to be read.
 ///
 ///   APP2 color profiles are not allowed: one can name a display, its owner or a date in free text.
-/// - Every table and restart interval that no scan uses.
+/// - Every table and restart interval that no scan uses, and a quantization table repeated after one used it.
 /// - Fill bytes, the `FF`s that may stand before a marker, and any bytes after EOI.
 ///
 /// Restart markers are allowed, and are not checked against the restart interval.
@@ -263,6 +263,11 @@ extension JPEGSegments {
 
 extension JPEGSegments {
     /// The tables and restart intervals of the file, and which of them the scans use. One stands until the next in its slot.
+    ///
+    /// A quantization table that a scan has used stays for good, since decoders differ in which one they take for the rest of
+    /// a component's scans: another table in its slot is `.malformedJPEG`, and the same one again, byte for byte, is as unused
+    /// as one that no scan names. A Huffman table is read anew for each scan by every decoder, and encoders write one before
+    /// each, so any that a scan uses may stand, the same as the last or not.
     fileprivate struct Definitions {
         enum Slot: Hashable {
             case quantization(UInt8), huffmanDC(UInt8), huffmanAC(UInt8), restartInterval
@@ -271,7 +276,7 @@ extension JPEGSegments {
         private struct Definition {
             /// The segment that holds it, from its marker, and its own bytes there.
             let segment: Range<Int>
-            let content: Range<Int>
+            let content: ArraySlice<UInt8>
             var isUsed = false
         }
 
@@ -279,28 +284,33 @@ extension JPEGSegments {
         /// The position in `all` of what stands in each slot.
         private var current: [Slot: Int] = [:]
 
-        private mutating func define(_ slot: Slot, _ content: Range<Int>, segment: Range<Int>) {
+        private mutating func define(_ slot: Slot, _ content: ArraySlice<UInt8>, segment: Range<Int>) {
             current[slot] = all.count
             all.append(Definition(segment: segment, content: content))
         }
 
         /// One or more tables: 0 for 8-bit or 1 for 16-bit values, a slot of 0–3, then 64 values, none of them 0, which would
-        /// leave a coefficient out of the picture. A slot a scan has used keeps its table: decoders differ in which they take
-        /// for the rest of a component's scans.
+        /// leave a coefficient out of the picture.
         mutating func addQuantizationTables(_ payload: ArraySlice<UInt8>, segment: Range<Int>) throws(EmbeddedImageError) {
             guard !payload.isEmpty else { throw .malformedJPEG }
             var index = payload.startIndex
             while index < payload.endIndex {
                 let is16Bit = payload[index] >> 4 == 1, slot = Slot.quantization(payload[index] & 0x0F)
                 let end = index + 1 + (is16Bit ? 128 : 64)
-                guard payload[index] >> 4 <= 1, payload[index] & 0x0F < 4, end <= payload.endIndex,
-                      !(current[slot].map { all[$0].isUsed } ?? false) else { throw .malformedJPEG }
+                guard payload[index] >> 4 <= 1, payload[index] & 0x0F < 4, end <= payload.endIndex else { throw .malformedJPEG }
                 let values = payload[index + 1..<end]
                 let hasZero = is16Bit
                     ? stride(from: values.startIndex, to: end, by: 2).contains { values[$0] == 0 && values[$0 + 1] == 0 }
                     : values.contains(0)
                 guard !hasZero else { throw .malformedJPEG }
-                define(slot, index..<end, segment: segment)
+                let table = payload[index..<end]
+                if let standing = current[slot].map({ all[$0] }), standing.isUsed {
+                    guard table == standing.content else { throw .malformedJPEG }
+                    // Not in its slot, so no scan ever uses it.
+                    all.append(Definition(segment: segment, content: table))
+                } else {
+                    define(slot, table, segment: segment)
+                }
                 index = end
             }
         }
@@ -318,7 +328,7 @@ extension JPEGSegments {
                 guard end <= payload.endIndex, Self.isHuffmanCode(counts, symbols: payload[index + 17..<end], isDC: isDC) else {
                     throw .malformedJPEG
                 }
-                define(isDC ? .huffmanDC(slot) : .huffmanAC(slot), index..<end, segment: segment)
+                define(isDC ? .huffmanDC(slot) : .huffmanAC(slot), payload[index..<end], segment: segment)
                 index = end
             }
         }
@@ -339,7 +349,7 @@ extension JPEGSegments {
 
         mutating func addRestartInterval(_ payload: ArraySlice<UInt8>, segment: Range<Int>) throws(EmbeddedImageError) {
             guard payload.count == 2 else { throw .malformedJPEG }
-            define(.restartInterval, payload.indices, segment: segment)
+            define(.restartInterval, payload, segment: segment)
         }
 
         /// Marks what a scan uses, and refuses one whose tables are not there: decoders differ in what they do without. The
@@ -361,7 +371,7 @@ extension JPEGSegments {
         func unused(in bytes: [UInt8]) -> [Disallowed] {
             Dictionary(grouping: all, by: \.segment).compactMap { segment, definitions in
                 guard definitions.contains(where: { !$0.isUsed }) else { return nil }
-                let used = definitions.filter(\.isUsed).flatMap { bytes[$0.content] }
+                let used = definitions.filter(\.isUsed).flatMap(\.content)
                 return Disallowed(range: segment, replacement: JPEGSegments.segment(bytes[segment.lowerBound + 1], used))
             }
         }

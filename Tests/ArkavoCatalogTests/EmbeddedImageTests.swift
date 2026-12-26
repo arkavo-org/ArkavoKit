@@ -271,11 +271,53 @@ struct EmbeddedImageTests {
         #expect(error(quantization, progressive, dc, first, band) == .malformedJPEG)
         // A table that comes only for the refinement is not used.
         #expect(error(quantization, progressive, dc, first, dc, refinement) == .metadata)
-        // A quantization table stays once a scan used it, also for a component that has no scan yet.
-        let one = Fixture.scanHeader([1]), others = Fixture.scanHeader([2, 3])
-        #expect(error(quantization, dc, ac, frame, one, others) == nil)
-        #expect(error(quantization, dc, ac, frame, one, quantization, others) == .malformedJPEG)
-        #expect(error(quantization, dc, ac, frame, one, dc, ac, others) == nil)
+    }
+
+    /// What may stand in a slot once a scan has used what is there. A quantization table stays: another is refused, and the
+    /// same one again goes. A Huffman table is written for each scan, so another and the same one again both stand.
+    @Test func aUsedQuantizationTableStays() throws {
+        let frame = Fixture.frame(64, 64), scans = ([1, 2, 3] as [UInt8]).map { Fixture.scanHeader([$0]) + Fixture.scanData }
+        let table = Fixture.quantization, huffman = Fixture.huffman
+        let other = Fixture.segment(0xDB, [0] + [UInt8](repeating: 2, count: 64))
+        let wide = Fixture.segment(0xDB, [0x10] + (0..<64).flatMap { _ in [0, 1] as [UInt8] })
+        func file(_ second: [UInt8], _ third: [UInt8] = [], last: [UInt8] = []) -> Data {
+            Data([0xFF, 0xD8] + table + huffman + frame + scans[0] + second + scans[1] + third + scans[2] + last + [0xFF, 0xD9])
+        }
+        let clean = file([])
+        #expect(Self.error(clean) == nil)
+        for repeated in [file(table), file(table, table), file([], table), file(table + table), file([], last: table)] {
+            #expect(Self.error(repeated) == .metadata)
+            #expect(try Self.clean(repeated) == clean)
+        }
+        // Next to a table that is used, or is not, in the same segment.
+        #expect(try Self.clean(file(Fixture.segment(0xDB, Fixture.quantizationTable() + Fixture.quantizationTable(2)))) == clean)
+        // Other bytes, the same values in 16 bits, and other bytes after a repeat.
+        for changed in [file(other), file(wide), file([], other), file(table, other), file([], last: other)] {
+            #expect(Self.error(changed) == .malformedJPEG)
+            #expect(throws: EmbeddedImageError.malformedJPEG) { try Self.clean(changed) }
+        }
+        let otherHuffman = Fixture.segment(0xC4, Fixture.huffmanTable(0x00, symbols: [1]) + Fixture.huffmanTable(0x10, symbols: [1]))
+        for kept in [file(huffman), file(huffman, huffman), file(otherHuffman, huffman)] {
+            #expect(Self.error(kept) == nil)
+            #expect(try Self.clean(kept) == kept)
+        }
+        #expect(try Self.clean(file(huffman + huffman)) == file(huffman))
+        #expect(try Self.clean(file([], last: huffman)) == clean)
+    }
+
+    /// The same on a picture that is drawn: its samples are the same without the repeated tables.
+    @Test func removingARepeatedTableKeepsTheSamples() throws {
+        let vector = try #require(CatalogVectorTests.vectors.first { $0.name == "profile photo in three scans" })
+        let image = try #require(try CreatorCatalog.decode(vector.bytes).profile.value?.photo.image)
+        let table = try #require(image.data.range(of: Data([0xFF, 0xDB, 0x00, 0x43, 0x01])))
+        let last = try #require(image.data.range(of: Data([0xFF, 0xDA]), options: .backwards))
+        var repeated = image.data
+        repeated.insert(contentsOf: image.data[table.lowerBound..<table.lowerBound + 69], at: last.lowerBound)
+        #expect(Self.error(repeated) == .metadata)
+        let clean = try Self.clean(repeated)
+        #expect(clean == image.data)
+        let samples = try #require(try Self.draw(repeated).samples)
+        #expect(try Self.draw(clean).samples == samples)
     }
 
     /// Tables and restart intervals that no scan uses hold bytes that change nothing, so they go, and nothing else does.

@@ -4,7 +4,8 @@ import Testing
 @testable import ArkavoCatalog
 
 /// The shared vectors in `Vectors/catalog-vectors.json`: each document, index, metadata payload and pointer must decode
-/// exactly when it is marked valid, and a profile must be shown exactly as far as its vector expects. The node runs the index and pointer vectors against its own parser, so the two agree.
+/// exactly when it is marked valid, a profile must be shown exactly as far as its vector expects, and what is written again
+/// must hold everything the vector says. The node runs the index and pointer vectors against its own parser, so the two agree.
 struct CatalogVectorTests {
     struct Vector: Decodable, CustomTestStringConvertible {
         let kind: String
@@ -14,7 +15,7 @@ struct CatalogVectorTests {
         let base64: String?
         /// On an `index` vector: the lowercase hex SHA-256 of its canonical form, which a `/2` pointer signs.
         let indexHash: String?
-        /// On a valid `document` vector with a profile: what a reader does with it.
+        /// On a valid `document` vector with a key beyond the required three: what a reader does with it.
         let expect: Expectation?
 
         var bytes: Data { text.map { Data($0.utf8) } ?? Data(base64Encoded: base64 ?? "") ?? Data() }
@@ -37,6 +38,8 @@ struct CatalogVectorTests {
         let description: State
         let photo: State
         let banner: State
+        /// The document as it is written again.
+        let written: String
     }
 
     struct File: Decodable {
@@ -130,30 +133,31 @@ struct CatalogVectorTests {
             == ["indexHash: empty", "indexHash: two, given out of order", "indexHash: byte order"])
     }
 
-    /// Every valid document with a profile says what a reader shows of it, and no other vector does.
-    @Test func everyProfileVectorSaysWhatAReaderShows() {
+    /// Every valid document with a key beyond the required three says what a reader does with it, and no other vector does.
+    @Test func everyVectorOfAnExtendedDocumentSaysWhatAReaderDoes() {
         for vector in Self.vectors {
-            let hasProfile = vector.kind == "document" && vector.valid
-                && StrictJSON.parse(vector.bytes)?.object?["profile"] != nil
-            #expect((vector.expect != nil) == hasProfile, "\(vector.name)")
+            let isExtended = vector.kind == "document" && vector.valid && StrictJSON.parse(vector.bytes)?.object?.count != 3
+            #expect((vector.expect != nil) == isExtended, "\(vector.name)")
         }
         let expected = Self.vectors.compactMap(\.expect)
-        #expect(Set(expected.map(\.profile)) == [.shown, .kept, .dropped])
+        #expect(Set(expected.map(\.profile)) == [.absent, .shown, .kept, .dropped])
         #expect(Set(expected.map(\.description)) == [.absent, .shown, .kept, .dropped])
         #expect(Set(expected.map(\.photo)) == [.absent, .shown, .kept, .dropped])
-        #expect(Set(expected.map(\.banner)) == [.absent, .shown, .dropped])
+        #expect(Set(expected.map(\.banner)) == [.absent, .shown, .kept, .dropped])
     }
 
     @Test(arguments: vectors.filter { $0.expect != nil })
-    func aReaderShowsExactlyWhatTheVectorSays(_ vector: Vector) throws {
+    func aReaderShowsAndKeepsExactlyWhatTheVectorSays(_ vector: Vector) throws {
         let expect = try #require(vector.expect)
-        let value = try #require(StrictJSON.parse(vector.bytes)?.object?["profile"])
+        let value = StrictJSON.parse(vector.bytes)?.object?["profile"]
         let catalog = try CreatorCatalog.decode(vector.bytes)
-        let written = StrictJSON.parse(try catalog.encoded())?.object?["profile"]
+        let document = try catalog.encoded()
+        #expect(String(decoding: document, as: UTF8.self) == expect.written)
+        let written = StrictJSON.parse(document)?.object?["profile"]
         let profile = catalog.profile.value
         /// From what the document has, what an app may show, and what is written again.
         func state(_ key: StrictJSON.Key, isShown: Bool) -> State {
-            guard let member = value.object?[key] else { return .absent }
+            guard let member = value?.object?[key] else { return .absent }
             guard let again = written?.object?[key] else {
                 #expect(!isShown)
                 return .dropped
@@ -173,14 +177,14 @@ struct CatalogVectorTests {
             #expect(expect.profile == .kept)
             #expect(written == value)
         case .absent:
-            #expect(expect.profile == .dropped)
+            #expect(expect.profile == (value == nil ? .absent : .dropped))
             #expect(written == nil)
         }
         // What is shown is what the document says.
-        if let text = profile?.description { #expect(value.object?["description"] == .string(text)) }
+        if let text = profile?.description { #expect(value?.object?["description"] == .string(text)) }
         for (key, image) in [("photo", profile?.photo.image), ("banner", profile?.banner.image)] as [(StrictJSON.Key, EmbeddedImage?)] {
             guard let image else { continue }
-            #expect(value.object?[key]?.object?["data"] == .string(Base64URL.encode(image.data)))
+            #expect(value?.object?[key]?.object?["data"] == .string(Base64URL.encode(image.data)))
             #expect(CGImageSourceCreateWithData(image.data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.width
                 == image.width)
         }
@@ -201,6 +205,11 @@ struct CatalogVectorTests {
             "with two JFIF headers": .metadata, "with a byte after its Adobe header": .metadata,
             "with a Huffman table no scan uses": .metadata, "with bytes after a Huffman table": .malformedJPEG,
             "with a fill byte": .metadata, "with a byte after its end": .metadata,
+            "without the third component's scan": .malformedJPEG, "without a Huffman table its scan uses": .malformedJPEG,
+            "with a quantization table changed after a scan used it": .malformedJPEG,
+            "with a quantization table repeated after a scan used it": .metadata,
+            "with a quantization table no component uses": .metadata, "with a restart interval no scan uses": .metadata,
+            "of 4 components": .unsupportedFrame, "with two Adobe headers that disagree": .malformedJPEG,
         ]
         let descriptions: [String: ProfileDescriptionError] = [
             "of 1,001 bytes": .tooLong, "with a bidirectional override": .controlCharacter,
@@ -214,6 +223,8 @@ struct CatalogVectorTests {
                 .profile(.description(.blank)), .profile(.photo(.metadata)), .profile(.banner(.encoding)),
             ],
             "profile with one field that is left out": [.profile(.photo(.metadata))],
+            "profile with an unknown image type and more unknown keys in it": [.profile(.banner(.unsupportedType))],
+            "profile photo, arithmetic-coded": [.profile(.photo(.unsupportedFrame))],
             "profile banner of 1,501 by 8 pixels": [.profile(.banner(.dimensions))],
             "profile photo, progressive, with a scan sent twice": [.profile(.photo(.malformedJPEG))],
             "profile critical names an unknown key": [.profile(.unsupportedCritical(1))],

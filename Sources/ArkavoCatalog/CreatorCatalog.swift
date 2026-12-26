@@ -25,7 +25,7 @@ public enum CreatorCatalogError: Error, Sendable, Equatable {
     /// The catalog has a profile this version can't read, which `setProfile(_:)` doesn't replace.
     case unsupportedProfile
     /// `setProfile(_:)` was given a profile of more than `AccountProfile.maxDepth` levels, which the document has no room
-    /// for. None that was read has.
+    /// for. It is a guard: `AccountProfile` neither reads nor makes such a profile.
     case profileTooDeep
 }
 

@@ -1,5 +1,5 @@
 {
- "description": "ArkavoCatalog's shared vectors. `document` is an arkavo.creator-catalog/2 document, the decrypted payload of the catalog envelope; each entry carries its metadata TDF as base64url `metadata`. It needs `schema`, `owner` and `entries`; any other key is optional, and a reader that doesn't know it ignores it and keeps it, unless `critical`, an array of the document's other keys, names it, which refuses the document. What is wrong with the optional `profile` never refuses the document. A field of it that breaks a rule is left out. When its own `critical`, an array of the profile's other keys, names one the reader doesn't know or is malformed, the whole profile is kept but not shown. `expect` on such a vector says what a reader does with the profile and with each of its three fields: \"absent\", the document doesn't have it; \"shown\", it is read, and an app may show it; \"kept\", it is not shown and is written again unchanged, as an image of an unknown `type` or anything in a profile that is kept; \"dropped\", it is neither shown nor written again. A reader that accepts the document and shows a field that is \"kept\" or \"dropped\" doesn't follow the format. `index` is the clear entry list a /2 publish sends to the node (PUT /v2/catalogs `index`), without metadata. An `index` vector may also carry `indexHash`: the lowercase hex SHA-256 of its canonical form, which a /2 pointer signs (entries sorted by the UTF-8 bytes of contentID, each written as {\"contentID\",\"version\",\"payloadHash\",\"payloadSize\"} in that key order, joined with commas inside [ ], no whitespace; built from the parsed entries, so the vector's own key and entry order don't matter). `metadata` is the decrypted payload of an entry's metadata TDF. `pointer` is an arkavo.catalog-pointer/2, a JSON object of exactly seven keys, indexHash among them (64 lowercase hex, the SHA-256 of the canonical index), or an arkavo.catalog-pointer/1, exactly the other six keys; a /2 without indexHash or a /1 with one is invalid. A writer puts indexHash between catalogSize and issuedAt, but key order is free: a reader accepts the keys in any order. catalogSize is the envelope's. A pointer or an index entry is a JSON object: the same values as a JSON array are invalid. Each vector is UTF-8 `text`, or `base64` for bytes that are not valid UTF-8 or carry a byte-order mark. `valid` says whether a reader accepts it.",
+ "description": "ArkavoCatalog's shared vectors. `document` is an arkavo.creator-catalog/2 document, the decrypted payload of the catalog envelope; each entry carries its metadata TDF as base64url `metadata`. It needs `schema`, `owner` and `entries`; any other key is optional, and a reader that doesn't know it ignores it and keeps it, unless `critical`, an array of the document's other keys, names it, which refuses the document. What is wrong with the optional `profile` never refuses the document. A field of it that breaks a rule is left out. When its own `critical`, an array of the profile's other keys, names one the reader doesn't know or is malformed, the whole profile is kept but not shown. `expect`, on every valid document with a key beyond the required three, says what a reader does with the profile and with each of its three fields: \"absent\", the document doesn't have it; \"shown\", it is read, and an app may show it; \"kept\", it is not shown and is written again unchanged, as an image of an unknown `type` or anything in a profile that is kept; \"dropped\", it is neither shown nor written again. Its `written` is the document a writer makes of what it read when it changes nothing, with every key the reader doesn't know at every depth, and `critical` without the names of dropped keys. Compare it as JSON: the order of keys, of `entries` and of the names in the `critical` of a document or of a profile that is shown doesn't matter, the order of any other array does, and a number is its text (1.0 is not 1). ArkavoKit writes exactly these bytes. A reader that shows a field that is \"kept\" or \"dropped\", or writes a document that has lost a key `written` has, doesn't follow the format. `index` is the clear entry list a /2 publish sends to the node (PUT /v2/catalogs `index`), without metadata. An `index` vector may also carry `indexHash`: the lowercase hex SHA-256 of its canonical form, which a /2 pointer signs (entries sorted by the UTF-8 bytes of contentID, each written as {\"contentID\",\"version\",\"payloadHash\",\"payloadSize\"} in that key order, joined with commas inside [ ], no whitespace; built from the parsed entries, so the vector's own key and entry order don't matter). `metadata` is the decrypted payload of an entry's metadata TDF. `pointer` is an arkavo.catalog-pointer/2, a JSON object of exactly seven keys, indexHash among them (64 lowercase hex, the SHA-256 of the canonical index), or an arkavo.catalog-pointer/1, exactly the other six keys; a /2 without indexHash or a /1 with one is invalid. A writer puts indexHash between catalogSize and issuedAt, but key order is free: a reader accepts the keys in any order. catalogSize is the envelope's. A pointer or an index entry is a JSON object: the same values as a JSON array are invalid. Each vector is UTF-8 `text`, or `base64` for bytes that are not valid UTF-8 or carry a byte-order mark. `valid` says whether a reader accepts it.",
  "vectors": [
   {
    "kind": "document",
@@ -101,19 +101,40 @@
    "kind": "document",
    "name": "unknown top-level key",
    "valid": true,
-   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"note\":\"x\"}"
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"note\":\"x\"}",
+   "expect": {
+    "profile": "absent",
+    "description": "absent",
+    "photo": "absent",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"note\":\"x\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
   },
   {
    "kind": "document",
    "name": "unknown top-level keys of every JSON type",
    "valid": true,
-   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"a\":{\"b\":[1,-0,1.50,1e2,null,true,\"x\"]},\"\":[],\"Owner\":\"y\"}"
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"a\":{\"b\":[1,-0,1.50,1e2,null,true,\"x\"]},\"\":[],\"Owner\":\"y\"}",
+   "expect": {
+    "profile": "absent",
+    "description": "absent",
+    "photo": "absent",
+    "banner": "absent",
+    "written": "{\"\":[],\"Owner\":\"y\",\"a\":{\"b\":[1,-0,1.50,1e2,null,true,\"x\"]},\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
   },
   {
    "kind": "document",
    "name": "unknown key nested 32 levels deep",
    "valid": true,
-   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+   "expect": {
+    "profile": "absent",
+    "description": "absent",
+    "photo": "absent",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"schema\":\"arkavo.creator-catalog/2\",\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+   }
   },
   {
    "kind": "document",
@@ -136,7 +157,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "shown",
-    "banner": "shown"
+    "banner": "shown",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"banner\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQADABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABQYH_8QAFhAAAwAAAAAAAAAAAAAAAAAAAARB_9oACAEBAAA_AIheCi8FF4KLwUXgovDG14KLwUXgovBReCi8P__Z\",\"type\":\"image/jpeg\"},\"description\":\"Line one\\nLine two\",\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_9k\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -148,7 +170,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"description\":\"Hello\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -160,7 +183,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -172,7 +196,34 @@
     "profile": "shown",
     "description": "absent",
     "photo": "kept",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"links\":[1],\"photo\":{\"data\":\"AAAA\",\"type\":\"image/avif\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile with unknown keys of every JSON type",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"z\":[1,-0,1.0,1e2,1E+2,123456789012345678901234567890,true,false,null,\"\\u00e9\\/\\t\",{}],\"description\":\"d\",\"a\":{\"b\":{\"d\":[],\"c\":\"\"}},\"Photo\":7}}",
+   "expect": {
+    "profile": "shown",
+    "description": "shown",
+    "photo": "absent",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"Photo\":7,\"a\":{\"b\":{\"c\":\"\",\"d\":[]}},\"description\":\"d\",\"z\":[1,-0,1.0,1e2,1E+2,123456789012345678901234567890,true,false,null,\"é/\\t\",{}]},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile with an unknown image type and more unknown keys in it",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"banner\":{\"data\":{\"tiles\":[1.50,null]},\"type\":\"image/avif\",\"alt\":\"b\"},\"description\":\"d\"}}",
+   "expect": {
+    "profile": "shown",
+    "description": "shown",
+    "photo": "absent",
+    "banner": "kept",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"banner\":{\"alt\":\"b\",\"data\":{\"tiles\":[1.50,null]},\"type\":\"image/avif\"},\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -184,7 +235,8 @@
     "profile": "dropped",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -196,7 +248,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "dropped",
-    "banner": "dropped"
+    "banner": "dropped",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -208,7 +261,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "dropped",
-    "banner": "shown"
+    "banner": "shown",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"banner\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQADABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABQYH_8QAFhAAAwAAAAAAAAAAAAAAAAAAAARB_9oACAEBAAA_AIheCi8FF4KLwUXgovDG14KLwUXgovBReCi8P__Z\",\"type\":\"image/jpeg\"},\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -220,7 +274,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"x\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -238,7 +293,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"description\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -250,7 +306,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -262,7 +319,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"description\":\"ש‏(1)‎ می‌خ 👩‍🎤\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -274,7 +332,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -286,7 +345,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -298,7 +358,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -310,7 +371,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -322,7 +384,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -334,7 +397,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"description\":\"͸\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -346,7 +410,8 @@
     "profile": "shown",
     "description": "dropped",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -358,7 +423,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "shown",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAIAAgABAREA_8QAFAABAAAAAAAAAAAAAAAAAAAAAP_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP_Z\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -370,7 +436,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -382,7 +449,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -394,7 +462,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "absent",
-    "banner": "dropped"
+    "banner": "dropped",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -406,7 +475,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -418,7 +488,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -430,7 +501,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -442,7 +514,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "shown",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wgALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABQIE_9oACAEBAAAAAcKtm__EABYQAQEBAAAAAAAAAAAAAAAAAAACA__aAAgBAQABBQLNmtb_xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAY_Ah__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAE_IQf_2gAIAQEAAAAQj__EABUQAQEAAAAAAAAAAAAAAAAAAABB_9oACAEBAAE_EJStb__Z\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -454,7 +527,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "shown",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wgALCAAQABABAREA_8QAFQABAQAAAAAAAAAAAAAAAAAAAgT_2gAIAQEAAAAAFUp__8QAFRABAQAAAAAAAAAAAAAAAAAAAgH_2gAIAQEAAQEBSp__xAAVEAEBAAAAAAAAAAAAAAAAAAACAP_aAAgBAQACAgEif__EABUQAQEAAAAAAAAAAAAAAAAAAAAD_9oACAEBAAMDAZLP_8QAFhABAQEAAAAAAAAAAAAAAAAAAAID_9oACAEBAAQEAVN__8QAFxAAAwEAAAAAAAAAAAAAAAAAAAECA__aAAgBAQAFBQErRf_EABYQAAMAAAAAAAAAAAAAAAAAAAECEP_aAAgBAQAGBgFRP__EABUQAQEAAAAAAAAAAAAAAAAAAAED_9oACAEBAAcHARZf_8QAFRABAQAAAAAAAAAAAAAAAAAAAgD_2gAIAQEACAgBIl__xAAVEAEBAAAAAAAAAAAAAAAAAAACA__aAAgBAQAJCQE0R__EABUQAQEAAAAAAAAAAAAAAAAAAAEC_9oACAEBAAoKASGf_8QAFhABAQEAAAAAAAAAAAAAAAAAAgAB_9oACAEBAAsLAY4f_8QAFxAAAwEAAAAAAAAAAAAAAAAAAAECA__aAAgBAQAMDAEl5__EABYQAQEBAAAAAAAAAAAAAAAAAAEAAv_aAAgBAQANDQEdX__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBAA4OAaf_xAAVEAEBAAAAAAAAAAAAAAAAAAAAAf_aAAgBAQAPDwFI_8QAFhABAQEAAAAAAAAAAAAAAAAAAQAC_9oACAEBABAQAbI__8QAFhABAQEAAAAAAAAAAAAAAAAAAQAC_9oACAEBABERAQ3f_8QAFRABAQAAAAAAAAAAAAAAAAAAAAH_2gAIAQEAEhIBVf_EABUQAQEAAAAAAAAAAAAAAAAAAAEC_9oACAEBABMTAZA__8QAFRABAQAAAAAAAAAAAAAAAAAAAhD_2gAIAQEAFBQBgP8A_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAFRUBCf_EABYQAAMAAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAWFgEc_8QAFhAAAwAAAAAAAAAAAAAAAAAAAQIQ_9oACAEBABcXAQs__8QAFhABAQEAAAAAAAAAAAAAAAAAAQAC_9oACAEBABgYAdBf_8QAFhABAQEAAAAAAAAAAAAAAAAAAgAB_9oACAEBABkZAZaf_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAGhoBCf_EABUQAQEAAAAAAAAAAAAAAAAAAAEA_9oACAEBABsbAWH_xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEAHBwBFP_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBAB0dAS__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAB4eAR__xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAfHwGv_8QAFBABAAAAAAAAAAAAAAAAAAAAIP_aAAgBAQAgIAEf_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAISEBL__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBACIiAW__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBACMjAR__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBACQkAR__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBACUlAR__xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEAJiYBjP_EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAJycBH__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBACgoAW__xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEAKSkBjP_EABYQAAMAAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAqKgEc_8QAFRABAQAAAAAAAAAAAAAAAAAAAAH_2gAIAQEAKysBqv_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBACwsAa__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAC0tAR__xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEALi4BiP_EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEALy8BH__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAMDABH__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBADExAS__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBADIyAR__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBADMzAR__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBADQ0AR__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBADU1AR__xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEANjYBjP_EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEANzcBH__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAODgBH__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBADk5Aaf_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQA6OgFv_8QAFBABAAAAAAAAAAAAAAAAAAAAIP_aAAgBAQA7OwEf_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAPDwBL__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAPT0BH__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAPj4BH__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAPz8BH__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAAQEQBf_EABYQAAMAAAAAAAAAAAAAAAAAAAABEP_aAAgBAQACAhCCP__EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAAwMQD__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBAAQEECn_xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAUFEAv_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAGBhCa_wD_xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAcHEBX_xAAWEAADAAAAAAAAAAAAAAAAAAAAARD_2gAIAQEACAgQkz__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAkJEAn_xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBAAoKEAX_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQALCxAu_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEADAwQKv_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBAA0NEKT_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAODhAI_8QAFBABAAAAAAAAAAAAAAAAAAAAIP_aAAgBAQAPDxAH_8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAEBAQKv_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBABERELn_xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBABISEA__xAAUEAEAAAAAAAAAAAAAAAAAAAAg_9oACAEBABMTEAH_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAUFBAr_8QAFhAAAwAAAAAAAAAAAAAAAAAAAAEQ_9oACAEBABUVEII__8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAFhYQZP_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBABcXEIh__8QAFRABAQAAAAAAAAAAAAAAAAAAARD_2gAIAQEAGBgQrf_EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAGRkQA__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBABoaEID_AP_EABQQAQAAAAAAAAAAAAAAAAAAACD_2gAIAQEAGxsQB__EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBABwcEID_xAAVEAEBAAAAAAAAAAAAAAAAAAAAAf_aAAgBAQAdHRBlf__EABQQAQAAAAAAAAAAAAAAAAAAAAH_2gAIAQEAHh4QRf_EABUQAQEAAAAAAAAAAAAAAAAAAAEQ_9oACAEBAB8fEAn_xAAUEAEAAAAAAAAAAAAAAAAAAAAB_9oACAEBACAgEFD_xAAVEAEBAAAAAAAAAAAAAAAAAAABAP_aAAgBAQAhIRCA_wD_xAAVEAEBAAAAAAAAAAAAAAAAAAABEP_aAAgBAQAiIhCn_8QAFRABAQAAAAAAAAAAAAAAAAAAAQD_2gAIAQEAIyMQZf_EABUQAQEAAAAAAAAAAAAAAAAAAAEA_9oACAEBACQkEGT_2Q\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -466,7 +540,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -478,7 +553,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -490,7 +566,151 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo in three scans",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABADASIAAhEBAxEB_8QAFAABAAAAAAAAAAAAAAAAAAAABf_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8ALFFRT__EABQBAQAAAAAAAAAAAAAAAAAAAAX_xAAYEQACAwAAAAAAAAAAAAAAAAAABUOBwf_aAAgBAhEAPwBJBJWn_8QAFAEBAAAAAAAAAAAAAAAAAAAABf_EABgRAAIDAAAAAAAAAAAAAAAAAAAFQ4HB_9oACAEDEQA_AF3cd4f_2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "shown",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABADASIAAhEBAxEB_8QAFAABAAAAAAAAAAAAAAAAAAAABf_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8ALFFRT__EABQBAQAAAAAAAAAAAAAAAAAAAAX_xAAYEQACAwAAAAAAAAAAAAAAAAAABUOBwf_aAAgBAhEAPwBJBJWn_8QAFAEBAAAAAAAAAAAAAAAAAAAABf_EABgRAAIDAAAAAAAAAAAAAAAAAAAFQ4HB_9oACAEDEQA_AF3cd4f_2Q\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo without the third component's scan",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABADASIAAhEBAxEB_8QAFAABAAAAAAAAAAAAAAAAAAAABf_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8ALFFRT__EABQBAQAAAAAAAAAAAAAAAAAAAAX_xAAYEQACAwAAAAAAAAAAAAAAAAAABUOBwf_aAAgBAhEAPwBJBJWn_9k\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo without a Huffman table its scan uses",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_9oACAEBAAA_AMTOgpzoWfobfp__2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a quantization table changed after a scan used it",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABADASIAAhEBAxEB_8QAFAABAAAAAAAAAAAAAAAAAAAABf_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8ALFFRT__EABQBAQAAAAAAAAAAAAAAAAAAAAX_xAAYEQACAwAAAAAAAAAAAAAAAAAABUOBwf_aAAgBAhEAPwBJBJWn_9sAQwESEhIYFRgvGhovY0I4QmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Nj_8QAFAEBAAAAAAAAAAAAAAAAAAAABf_EABgRAAIDAAAAAAAAAAAAAAAAAAAFQ4HB_9oACAEDEQA_AF3cd4f_2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a quantization table repeated after a scan used it",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P_wAARCAAQABADASIAAhEBAxEB_8QAFAABAAAAAAAAAAAAAAAAAAAABf_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAIAQEAAD8ALFFRT__EABQBAQAAAAAAAAAAAAAAAAAAAAX_xAAYEQACAwAAAAAAAAAAAAAAAAAABUOBwf_aAAgBAhEAPwBJBJWn_9sAQwEREhIYFRgvGhovY0I4QmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Nj_8QAFAEBAAAAAAAAAAAAAAAAAAAABf_EABgRAAIDAAAAAAAAAAAAAAAAAAAFQ4HB_9oACAEDEQA_AF3cd4f_2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a quantization table no component uses",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDAwEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_9k\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with a restart interval no scan uses",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_90ABAAI_9k\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo of 4 components",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_wAAUCAAQABAEAREAAhEBAxEBBBEB_8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL_8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4-Tl5ufo6erx8vP09fb3-Pn6_8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL_8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3-Pn6_9sAQwACAgICAgIDAgIDBQMDAwUGBQUFBQYIBgYGBgYICggICAgICAoKCgoKCgoKDAwMDAwMDg4ODg4PDw8PDw8PDw8P_9sAQwECAwMEBAQHBAQHEAsJCxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ_90ABAAC_9oADgQBAAIRAxEEEQA_APzLr_ZQ_wBMD_ZQ_swr9oP7MP2g_9D8y6_2UP8ATA_2UP7MK_aD-zD9oP_Z\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo, arithmetic-coded",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_yQALCAAQABABAREA_8wABgAQEAX_2gAIAQEAAD8A_wBIHi-uoEQgh4YrtED_2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with two Adobe headers that disagree",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"data\":\"_9j_7gAOQWRvYmUAZAAAAAAB_-4ADkFkb2JlAGQAAAAAAP_bAEMAEAsMDgwKEA4NDhIREBMYKBoYFhYYMSMlHSg6Mz08OTM4N0BIXE5ARFdFNzhQbVFXX2JnaGc-TXF5cGR4XGVnY__AABEIABAAEANSEQBHEQBCEQD_xAAWAAEBAQAAAAAAAAAAAAAAAAAHAAb_xAAUEAEAAAAAAAAAAAAAAAAAAAAA_9oADANSAEcAQgAAPwDesSxIMRzOaBgMRzf_2Q\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "dropped",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
+  },
+  {
+   "kind": "document",
+   "name": "profile photo with unknown keys",
+   "valid": true,
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"profile\":{\"photo\":{\"type\":\"image/jpeg\",\"focus\":{\"y\":0.50,\"x\":1},\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_9k\",\"alt\":\"A\\u002fB\"}}}",
+   "expect": {
+    "profile": "shown",
+    "description": "absent",
+    "photo": "shown",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"alt\":\"A/B\",\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_9k\",\"focus\":{\"x\":1,\"y\":0.50},\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -502,7 +722,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "shown",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_4AAQSkZJRgABAQAASABIAAD_7gAOQWRvYmUAZAAAAAAA_9sAQwAQCwwODAoQDg0OEhEQExgoGhgWFhgxIyUdKDozPTw5Mzg3QEhcTkBEV0U3OFBtUVdfYmdoZz5NcXlwZHhcZWdj_8AACwgAEAAQAQERAP_EABYAAQEBAAAAAAAAAAAAAAAAAAYDBf_EABcQAAMBAAAAAAAAAAAAAAAAAAAEQQX_2gAIAQEAAD8AxM6CnOhZ-ht-n__Z\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -514,7 +735,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "shown",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"photo\":{\"data\":\"_9j_7gAOQWRvYmUAZAAAAAAA_9sAQwAQCwwODAoQDg0OEhEQExgoGhgWFhgxIyUdKDozPTw5Mzg3QEhcTkBEV0U3OFBtUVdfYmdoZz5NcXlwZHhcZWdj_8AAEQgAEAAQA1IRAEcRAEIRAP_EABYAAQEBAAAAAAAAAAAAAAAAAAcABv_EABQQAQAAAAAAAAAAAAAAAAAAAAD_2gAMA1IARwBCAAA_AN6xLEgxHM5oGAxHN__Z\",\"type\":\"image/jpeg\"}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -526,7 +748,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -538,7 +761,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -550,7 +774,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -562,7 +787,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -574,7 +800,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -586,7 +813,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -598,7 +826,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -610,7 +839,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -622,7 +852,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -634,7 +865,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -646,7 +878,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -658,7 +891,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "dropped",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -670,7 +904,8 @@
     "profile": "shown",
     "description": "shown",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"description\"],\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -682,7 +917,8 @@
     "profile": "shown",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -694,7 +930,8 @@
     "profile": "kept",
     "description": "kept",
     "photo": "kept",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"critical\":[\"profile\"],\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"description\",\"x\"],\"description\":\"d\",\"photo\":{\"data\":\"_9j_2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P_wAALCAAQABABAREA_8QAFgABAQEAAAAAAAAAAAAAAAAABgMF_8QAFxAAAwEAAAAAAAAAAAAAAAAAAARBBf_aAAgBAQAAPwDEzoKc6Fn6G36f_9k\",\"type\":\"image/jpeg\"},\"x\":{\"a\":1.0}},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -706,7 +943,8 @@
     "profile": "kept",
     "description": "kept",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"photo\"],\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -718,7 +956,8 @@
     "profile": "kept",
     "description": "kept",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"critical\"],\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -730,7 +969,8 @@
     "profile": "kept",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"x\",\"x\"],\"x\":1},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -742,7 +982,8 @@
     "profile": "kept",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":[\"x\",7],\"x\":1},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -754,7 +995,8 @@
     "profile": "kept",
     "description": "kept",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{\"critical\":\"description\",\"description\":\"d\"},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
@@ -766,14 +1008,22 @@
     "profile": "shown",
     "description": "absent",
     "photo": "absent",
-    "banner": "absent"
+    "banner": "absent",
+    "written": "{\"critical\":[\"profile\"],\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"profile\":{},\"schema\":\"arkavo.creator-catalog/2\"}"
    }
   },
   {
    "kind": "document",
    "name": "critical empty",
    "valid": true,
-   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"critical\":[]}"
+   "text": "{\"schema\":\"arkavo.creator-catalog/2\",\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"version\":1,\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"metadata\":\"enRkZg\"}],\"critical\":[]}",
+   "expect": {
+    "profile": "absent",
+    "description": "absent",
+    "photo": "absent",
+    "banner": "absent",
+    "written": "{\"entries\":[{\"contentID\":\"rec-0123456789abcdef0123456789abcdef\",\"metadata\":\"enRkZg\",\"payloadHash\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"payloadSize\":7342067,\"version\":1}],\"owner\":\"5c1f0e7a-2b8d-4c0f-9a51-3f2b6d8e4a10\",\"schema\":\"arkavo.creator-catalog/2\"}"
+   }
   },
   {
    "kind": "document",

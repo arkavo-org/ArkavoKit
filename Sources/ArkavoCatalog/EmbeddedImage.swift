@@ -20,8 +20,8 @@ public enum EmbeddedImageError: Error, Sendable, Equatable {
     /// More than 100 scans, each of which can cost a decoder a pass over the whole picture.
     case tooManyScans
     /// It carries more than the picture: a segment off the allow-list (Exif, XMP, IPTC, a color profile, a thumbnail, a
-    /// comment, …), a table no scan uses, fill bytes between its segments, or bytes after its end.
-    /// `EmbeddedImage.removingMetadata(fromJPEG:)` removes them.
+    /// comment, …), a table no scan uses, a quantization table repeated after one used it, fill bytes between its segments,
+    /// or bytes after its end. `EmbeddedImage.removingMetadata(fromJPEG:)` removes them.
     case metadata
     case dimensions
     case notSquare
