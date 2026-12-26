@@ -109,6 +109,25 @@ struct CatalogVectorTests {
             == ["indexHash: empty", "indexHash: two, given out of order", "indexHash: byte order"])
     }
 
+    /// The issues of the document vectors that have any. A vector says only whether a reader accepts the document.
+    @Test func theDocumentVectorsHaveTheseIssues() {
+        var issues: [String: [CreatorCatalogIssue]] = [:]
+        for vector in Self.vectors where vector.kind == "document" {
+            guard let catalog = try? CreatorCatalog.decode(vector.bytes), !catalog.issues.isEmpty else { continue }
+            issues[vector.name] = catalog.issues
+        }
+        #expect(issues == [
+            "profile not an object": [.profileNotAnObject],
+            "profile with unknown keys and an unknown image type": [.profile(.photo(.unsupportedType))],
+            "profile with fields that are left out": [
+                .profile(.description(.blank)), .profile(.photo(.metadata)), .profile(.banner(.encoding)),
+            ],
+        ])
+        let profile = Self.vectors.first { $0.name == "profile" }.flatMap { try? CreatorCatalog.decode($0.bytes).profile }
+        #expect(profile?.photo.image?.width == 16)
+        #expect(profile?.banner.image?.height == 500)
+    }
+
     /// A pointer or an index entry is a JSON object. The same values as an array, in the schema's key order, are refused,
     /// which a reader that deserializes a struct from a sequence would accept.
     @Test func arrayFormsAreRefused() throws {
@@ -161,7 +180,10 @@ struct CatalogVectorTests {
     func validVectorRoundTrips(_ vector: Vector) throws {
         if vector.kind == "document" {
             let catalog = try CreatorCatalog.decode(vector.bytes)
-            #expect(try CreatorCatalog.decode(catalog.encoded()) == catalog)
+            let again = try CreatorCatalog.decode(catalog.encoded())
+            #expect(again == catalog)
+            // What was left out is not written, so only what is kept without being shown is still an issue.
+            #expect(again.issues == catalog.issues.filter { if case .profile(let issue) = $0 { issue.isKept } else { false } })
         } else {
             let metadata = try CatalogEntryMetadata.decode(vector.bytes)
             #expect(try CatalogEntryMetadata.decode(metadata.encoded()) == metadata)
