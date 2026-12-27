@@ -50,6 +50,12 @@ let package = Package(
             name: "ArkavoCatalog",
             targets: ["ArkavoCatalog"]
         ),
+        // Protecting, publishing and listing a creator's recordings. Only an app that publishes links it: a viewer
+        // needs ArkavoCatalog alone.
+        .library(
+            name: "ArkavoPublishing",
+            targets: ["ArkavoPublishing"]
+        ),
         .executable(
             name: "ntdf-test",
             targets: ["NTDFTestCLI"]
@@ -171,6 +177,18 @@ let package = Package(
             dependencies: ["ArkavoCatalog", "OpenTDFKit", "ZIPFoundation"],
             // Read from the source tree, so the node's tests can read the same file.
             exclude: ["Vectors"],
+            swiftSettings: sharedSwiftSettings
+        ),
+        .target(
+            name: "ArkavoPublishing",
+            dependencies: [
+                "ArkavoCatalog",
+                "OpenTDFKit",
+                "ZIPFoundation",
+                .product(name: "ArkavoMediaKit", package: "ArkavoMediaKit"),
+                .product(name: "IrohSwift", package: "iroh-swift"),
+            ],
+            exclude: ["README.md"],
             swiftSettings: sharedSwiftSettings
         ),
         .target(
