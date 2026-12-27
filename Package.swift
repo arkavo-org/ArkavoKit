@@ -191,6 +191,20 @@ let package = Package(
             exclude: ["README.md"],
             swiftSettings: sharedSwiftSettings
         ),
+        .testTarget(
+            name: "ArkavoPublishingTests",
+            dependencies: [
+                "ArkavoPublishing",
+                "ArkavoCatalog",
+                "OpenTDFKit",
+                "ZIPFoundation",
+                .product(name: "ArkavoMediaKit", package: "ArkavoMediaKit"),
+                .product(name: "IrohSwift", package: "iroh-swift"),
+            ],
+            // Read from the source tree, as ArkavoCatalogTests reads its vectors.
+            exclude: ["Golden"],
+            swiftSettings: sharedSwiftSettings
+        ),
         .target(
             name: "ArkavoStore",
             dependencies: [],

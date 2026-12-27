@@ -1,0 +1,282 @@
+{
+  "cases" : {
+    "values" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 0",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000000\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 1",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000001\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000002\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000003\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 4",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000004\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 5",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000005\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 6",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000006\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 7",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000007\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 8",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000008\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 9",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000009\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 10",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000a\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 11",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000b\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 12",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000c\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 13",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000d\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 14",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000e\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 15",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\",\"violence\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000f\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "assetID",
+        "text" : "00000000-0000-4000-8000-000000000010"
+      },
+      {
+        "headers" : {
+          "kas" : "https://platform.arkavo.net"
+        },
+        "line" : "policy body, ours",
+        "text" : "{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes, ours",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy ID, ours",
+        "text" : "00000000-0000-4000-8000-000000000010"
+      },
+      {
+        "headers" : {
+          "kas" : "https://platform.arkavo.net"
+        },
+        "line" : "policy body, another writer's",
+        "text" : "{ \"dissem\" : [ ] , \"dataAttributes\":[ {\"attribute\":\"https:\\/\\/example.com\\/attr\\/a\\/value\\/\\u00e9\", \"n\": 1.0} ] }"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes, another writer's",
+        "text" : ""
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy ID, another writer's",
+        "text" : "0f0e0d0c-0b0a-4908-8706-050403020100"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "file key of recording_1.mov",
+        "text" : "rec-861ee90d0ca1adc6f7b971ed9c4571c0"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "replacing for recording_1.mov",
+        "text" : "rec-861ee90d0ca1adc6f7b971ed9c4571c0 a b"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "file key of recording_1.tdf",
+        "text" : "rec-e71b418942ead217ae410ea5fb968db5"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "replacing for recording_1.tdf",
+        "text" : "rec-e71b418942ead217ae410ea5fb968db5 a b"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "file key of Übung 2.mov",
+        "text" : "rec-0238249abf921129dc8ec8f58fdf17d5"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "replacing for Übung 2.mov",
+        "text" : "rec-0238249abf921129dc8ec8f58fdf17d5 a b"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "file key of 0F0E0D0C-0B0A-4908-8706-050403020100.mov",
+        "text" : "rec-c6a0e2cfe27bd3ca8c6f0e57858943ae"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "replacing for 0F0E0D0C-0B0A-4908-8706-050403020100.mov",
+        "text" : "rec-c6a0e2cfe27bd3ca8c6f0e57858943ae a b"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "file key of ",
+        "text" : "rec-e3b0c44298fc1c149afbf4c8996fb924"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "replacing for ",
+        "text" : "rec-e3b0c44298fc1c149afbf4c8996fb924 a b"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "creator link",
+        "text" : "https://app.arkavo.com/creator?sub=0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "creator link",
+        "text" : "https://app.arkavo.com/creator?sub=0a1b2c3d-0000-4000-8000-000000000001&handle=studio-one.arkavo.social"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "creator link",
+        "text" : "https://app.arkavo.com/creator?sub=0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "content link",
+        "text" : "https://app.arkavo.com/content?sub=0a1b2c3d-0000-4000-8000-000000000001&id=a%20b%26c/%C3%A9"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQa7msoAEEA",
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://platform.arkavo.net/authorization.v2.AuthorizationService/GetDecision",
+        "text" : "{\"action\":{\"name\":\"publish\"},\"entityIdentifier\":{\"withRequestToken\":true},\"resource\":{\"attributeValues\":{\"fqns\":[\"https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001\"]}}}"
+      },
+      {
+        "headers" : {
+          "Accept" : "application/json",
+          "Connect-Protocol-Version" : "1",
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://platform.arkavo.net/kas.AccessService/PublicKey",
+        "text" : "{\"algorithm\":\"mlkem:1024\"}"
+      }
+    ]
+  }
+}
