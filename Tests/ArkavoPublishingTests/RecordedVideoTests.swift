@@ -72,6 +72,46 @@ final class RecordedVideoTests: XCTestCase {
         XCTAssertNotEqual(hex(changed), try GoldenMovies.digests()["plain.mov"])
     }
 
+    /// The system's reader makes its samples on a thread of the cooperative pool. A digest that held one while it waited for them
+    /// would never end where the others are taken, as when as many digests run at once as the pool has threads.
+    func testADigestLeavesThePoolsLastThreadToTheReader() async throws {
+        struct Hold: Sendable {
+            var held = 0
+            var isOver = false
+            var tookTooLong = false
+        }
+        let hold = PublisherHarness.Slot(Hold())
+        let others = ProcessInfo.processInfo.activeProcessorCount - 1
+        // On a thread of its own, since nothing on the pool runs while the digest is stuck.
+        Thread.detachNewThread {
+            for _ in 0 ..< 600 where !hold.value.isOver { Thread.sleep(forTimeInterval: 0.1) }
+            hold.change {
+                $0.tookTooLong = !$0.isOver
+                $0.isOver = true
+            }
+        }
+        let digest = try await withThrowingTaskGroup(of: Data?.self) { group in
+            for _ in 0 ..< others {
+                group.addTask {
+                    hold.change { $0.held += 1 }
+                    while !hold.value.isOver { usleep(1_000) }
+                    return nil
+                }
+            }
+            while hold.value.held < others, !hold.value.isOver { try await Task.sleep(for: .milliseconds(1)) }
+            group.addTask { try await RecordedVideo.digest(of: GoldenMovies.plain) }
+            var digest: Data?
+            for try await result in group {
+                guard let result else { continue }
+                digest = result
+                hold.change { $0.isOver = true }
+            }
+            return try XCTUnwrap(digest)
+        }
+        XCTAssertFalse(hold.value.tookTooLong, "the digest waited until the pool had another thread")
+        XCTAssertEqual(hex(digest), try GoldenMovies.digests()["plain.mov"])
+    }
+
     func testACancelledReadIsACancellation() async {
         let read = Task {
             withUnsafeCurrentTask { $0?.cancel() }

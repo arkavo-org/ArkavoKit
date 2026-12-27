@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import Dispatch
 import Foundation
 
 /// The digest of a recording's video, which ties a finished analysis to the file it was made of. ArkavoMediaKit's
@@ -20,8 +21,19 @@ enum RecordedVideo {
 
     /// The digest of the video at `url`, 32 bytes. A cancelled task ends the read with `CancellationError`. Any error but
     /// `Unreadable` is the read's own, and says nothing about the file.
-    @concurrent
+    ///
+    /// The read runs on a queue of its own. `AVAssetReaderOutput.Provider.next()` blocks its thread until the reader has a
+    /// sample, and the reader takes a thread of the cooperative pool to make one. On the pool, as many digests at once as it
+    /// has threads would all wait, and none would end. A global queue gets no thread either while the pool's all wait.
     static func digest(of url: URL) async throws -> Data {
+        try await withTaskExecutorPreference(DispatchQueue(label: "ArkavoPublishing.RecordedVideo")) {
+            try await read(url)
+        }
+    }
+
+    /// `@concurrent`, so it runs on the queue `digest(of:)` prefers, whichever actor that is called on.
+    @concurrent
+    private static func read(_ url: URL) async throws -> Data {
         let asset = AVURLAsset(url: url)
         let tracks: [AVAssetTrack]
         do {
