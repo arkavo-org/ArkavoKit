@@ -1,0 +1,216 @@
+{
+  "cases" : {
+    "values" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 0",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 0, nudity false, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/none\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000000\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 0, nudity true, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000001\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 0, nudity false, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000002\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 0, nudity true, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000003\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 1",
+        "text" : "https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 1, nudity false, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/none\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000004\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 1, nudity true, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000005\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 1, nudity false, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000006\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 1, nudity true, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000007\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 2",
+        "text" : "https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2, nudity false, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/none\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000008\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2, nudity true, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-000000000009\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2, nudity false, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000a\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2, nudity true, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/official/value/0a1b2c3d-0000-4000-8000-000000000001\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000b\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 3",
+        "text" : "https://arkavo.net/attr/content-category/value/none https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter https://arkavo.net/attr/content-category/value/nudity"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3, nudity false, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/none\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000c\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3, nudity true, violence false",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000d\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3, nudity false, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000e\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3, nudity true, violence true",
+        "text" : "{\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/violence\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000000f\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 4",
+        "text" : "https://arkavo.net/attr/content-category/value/none"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 4, nudity false, violence false",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 4, nudity true, violence false",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 4, nudity false, violence true",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 4, nudity true, violence true",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 5",
+        "text" : ""
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 5, nudity false, violence false",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 5, nudity true, violence false",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 5, nudity false, violence true",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 5, nudity true, violence true",
+        "text" : "noTier"
+      }
+    ]
+  }
+}

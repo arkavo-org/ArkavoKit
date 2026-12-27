@@ -1,0 +1,497 @@
+{
+  "cases" : {
+    "a policy with a category alone" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "== publish 13"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy",
+        "text" : "{\"arkavo:components\":[{\"id\":\"video\",\"kind\":\"video\"}],\"body\":{\"dataAttributes\":[{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a00d\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://node.example/node"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Cache-Control" : "no-cache"
+        },
+        "line" : "GET https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "refused",
+        "text" : "recordingLacksCampaign(listed: false)"
+      }
+    ],
+    "a policy with a category beside its audience" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "== publish 12"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy",
+        "text" : "{\"arkavo:components\":[{\"id\":\"video\",\"kind\":\"video\"}],\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a00c\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://node.example/node"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Cache-Control" : "no-cache"
+        },
+        "line" : "GET https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+          "kas" : "https://platform.arkavo.net",
+          "mimeType" : "application/vnd.arkavo.catalog-entry+json"
+        },
+        "line" : "seal",
+        "text" : "{\"uuid\":\"00000000-0000-4000-8000-000000000001\",\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"},{\"attribute\":\"https://arkavo.net/attr/content-category/value/nudity\"}],\"dissem\":[]}}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "sealed",
+        "text" : "{\"attributeFQNs\":[\"https://patreon.arkavo.com/attr/campaign/value/1234567\",\"https://arkavo.net/attr/content-category/value/nudity\"],\"contentID\":\"00000000-0000-4000-8000-00000000a00c\",\"payloadHash\":\"36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa\",\"publishedAt\":\"2026-10-19T01:02:03Z\",\"title\":\"Studio session\",\"version\":1}"
+      },
+      {
+        "headers" : {
+          "kas" : "https://platform.arkavo.net",
+          "mimeType" : "application/vnd.arkavo.creator-catalog+json"
+        },
+        "line" : "seal",
+        "text" : "{\"uuid\":\"00000000-0000-4000-8000-000000000002\",\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"}],\"dissem\":[]}}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "sealed",
+        "text" : "{\"entries\":[{\"contentID\":\"00000000-0000-4000-8000-00000000a00c\",\"metadata\":\"UEsDBBQAAAgAAKqxblcFCehnUgEAAFIBAAAJAAAAMC5wYXlsb2FkeyJhdHRyaWJ1dGVGUU5zIjpbImh0dHBzOi8vcGF0cmVvbi5hcmthdm8uY29tL2F0dHIvY2FtcGFpZ24vdmFsdWUvMTIzNDU2NyIsImh0dHBzOi8vYXJrYXZvLm5ldC9hdHRyL2NvbnRlbnQtY2F0ZWdvcnkvdmFsdWUvbnVkaXR5Il0sImNvbnRlbnRJRCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwYTAwYyIsInBheWxvYWRIYXNoIjoiMzZkYWVjNzIwNjU2MzM0YjFmNTY3NjQ0MWE3ZWE1N2IxZDI5MDg0ODNiNWZhZDJhOTA1YmM0YzZmYWQ2MTNhYSIsInB1Ymxpc2hlZEF0IjoiMjAyNi0xMC0xOVQwMTowMjowM1oiLCJ0aXRsZSI6IlN0dWRpbyBzZXNzaW9uIiwidmVyc2lvbiI6MX1QSwMEFAAACAAAqrFuVxdufUSFAgAAhQIAAA8AAAAwLm1hbmlmZXN0Lmpzb257ImVuY3J5cHRpb25JbmZvcm1hdGlvbiI6eyJrZXlBY2Nlc3MiOlt7ImtpZCI6Im0xIiwicHJvdG9jb2wiOiJrYXMiLCJ0eXBlIjoibWxrZW0td3JhcHBlZCIsInVybCI6Imh0dHBzOi8vcGxhdGZvcm0uYXJrYXZvLm5ldCIsIndyYXBwZWRLZXkiOiJBQUFBIn1dLCJwb2xpY3kiOiJleUoxZFdsa0lqb2lNREF3TURBd01EQXRNREF3TUMwME1EQXdMVGd3TURBdE1EQXdNREF3TURBd01EQXhJaXdpWW05a2VTSTZleUprWVhSaFFYUjBjbWxpZFhSbGN5STZXM3NpWVhSMGNtbGlkWFJsSWpvaWFIUjBjSE02THk5d1lYUnlaVzl1TG1GeWEyRjJieTVqYjIwdllYUjBjaTlqWVcxd1lXbG5iaTkyWVd4MVpTOHhNak0wTlRZM0luMHNleUpoZEhSeWFXSjFkR1VpT2lKb2RIUndjem92TDJGeWEyRjJieTV1WlhRdllYUjBjaTlqYjI1MFpXNTBMV05oZEdWbmIzSjVMM1poYkhWbEwyNTFaR2wwZVNKOVhTd2laR2x6YzJWdElqcGJYWDE5IiwidHlwZSI6InNwbGl0In0sInBheWxvYWQiOnsiaXNFbmNyeXB0ZWQiOnRydWUsIm1pbWVUeXBlIjoiYXBwbGljYXRpb24vdm5kLmFya2F2by5jYXRhbG9nLWVudHJ5K2pzb24iLCJwcm90b2NvbCI6InppcCIsInR5cGUiOiJyZWZlcmVuY2UiLCJ1cmwiOiIwLnBheWxvYWQifSwic2NoZW1hVmVyc2lvbiI6IjQuMy4wIn1QSwECFQMUAAAIAACqsW5XBQnoZ1IBAABSAQAACQAAAAAAAAAAAAAApIEAAAAAMC5wYXlsb2FkUEsBAhUDFAAACAAAqrFuVxdufUSFAgAAhQIAAA8AAAAAAAAAAAAAAKSBeQEAADAubWFuaWZlc3QuanNvblBLBQYAAAAAAgACAHQAAAArBAAAAAA\",\"payloadHash\":\"36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa\",\"payloadSize\":922,\"version\":1}],\"owner\":\"0a1b2c3d-0000-4000-8000-000000000001\",\"schema\":\"arkavo.creator-catalog/2\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://identity.example/authenticate?account=0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "base64" : "tNpIHEW2P93BsDCoT0adpsVIhhHiWt05/F82fQlGv8Y=",
+        "headers" : {
+          "allowed" : "AAECAwQFBgcICQoLDA0ODw=="
+        },
+        "line" : "prompt"
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json",
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "POST https://identity.example/passkeys/credential-attestation",
+        "text" : "{\"credentialId\":\"AAECAwQFBgcICQoLDA0ODw\"}"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "X-Entity-Token" : "device-token"
+        },
+        "line" : "GET https://node.example/publish/recordings/36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "sign",
+        "text" : "tdf-iroh-s3 publish-session v1\na5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5\nf6b3311d609fdc8dd4eea35f078a06eb3e34e943f606b0e88acdd95ed2a30eac\n1792371723"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Content-Type" : "application/json",
+          "X-Entity-Token" : "device-token"
+        },
+        "line" : "POST https://node.example/publish/sessions",
+        "text" : "{\"endpointId\":\"a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5\",\"signature\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\",\"timestamp\":1792371723}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "push",
+        "text" : "36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://node.example/blobs/36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "X-Entity-Token" : "device-token"
+        },
+        "line" : "GET https://node.example/publish/recordings/36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Cache-Control" : "no-cache"
+        },
+        "line" : "GET https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Content-Type" : "application/json",
+          "If-None-Match" : "*",
+          "X-Entity-Token" : "device-token"
+        },
+        "line" : "PUT https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001",
+        "text" : "{\"bundle\":{\"assertion\":{\"authenticatorData\":\"BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidE5wSUhFVzJQOTNCc0RDb1QwYWRwc1ZJaGhIaVd0MDVfRjgyZlFsR3Y4WSIsIm9yaWdpbiI6Imh0dHBzOi8vaWRlbnRpdHkuZXhhbXBsZSJ9\",\"credentialId\":\"AAECAwQFBgcICQoLDA0ODw\",\"signature\":\"MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMA\"},\"credential\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsc\",\"pointer\":\"eyJzY2hlbWEiOiJhcmthdm8uY2F0YWxvZy1wb2ludGVyLzIiLCJvd25lciI6IjBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNlcSI6MSwiY2F0YWxvZ0hhc2giOiIzYzVhODllODA1NDllYjEzNWM1YmI2YmYxZTcxMjhjMTQyOWRmYzZhZGNiZGZkZTY4YzBmYzg2ZjQyZTdkYzMzIiwiY2F0YWxvZ1NpemUiOjI2NTgsImluZGV4SGFzaCI6IjkyN2UwYjg3MDAzM2Q2NjlkMTBmNDEzZDUzMmQ5NDA3NjFlYTMzZGY1MzM3OGI4MTZhNTBiMTI2ZmVjMTM1MjMiLCJpc3N1ZWRBdCI6IjIwMjYtMTAtMTlUMDE6MDI6MDNaIn0\"},\"document\":\"UEsDBBQAAAgAAKqxblcYeUOVWQcAAFkHAAAJAAAAMC5wYXlsb2FkeyJlbnRyaWVzIjpbeyJjb250ZW50SUQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMGEwMGMiLCJtZXRhZGF0YSI6IlVFc0RCQlFBQUFnQUFLcXhibGNGQ2VoblVnRUFBRklCQUFBSkFBQUFNQzV3WVhsc2IyRmtleUpoZEhSeWFXSjFkR1ZHVVU1eklqcGJJbWgwZEhCek9pOHZjR0YwY21WdmJpNWhjbXRoZG04dVkyOXRMMkYwZEhJdlkyRnRjR0ZwWjI0dmRtRnNkV1V2TVRJek5EVTJOeUlzSW1oMGRIQnpPaTh2WVhKcllYWnZMbTVsZEM5aGRIUnlMMk52Ym5SbGJuUXRZMkYwWldkdmNua3ZkbUZzZFdVdmJuVmthWFI1SWwwc0ltTnZiblJsYm5SSlJDSTZJakF3TURBd01EQXdMVEF3TURBdE5EQXdNQzA0TURBd0xUQXdNREF3TURBd1lUQXdZeUlzSW5CaGVXeHZZV1JJWVhOb0lqb2lNelprWVdWak56SXdOalUyTXpNMFlqRm1OVFkzTmpRME1XRTNaV0UxTjJJeFpESTVNRGcwT0ROaU5XWmhaREpoT1RBMVltTTBZelptWVdRMk1UTmhZU0lzSW5CMVlteHBjMmhsWkVGMElqb2lNakF5TmkweE1DMHhPVlF3TVRvd01qb3dNMW9pTENKMGFYUnNaU0k2SWxOMGRXUnBieUJ6WlhOemFXOXVJaXdpZG1WeWMybHZiaUk2TVgxUVN3TUVGQUFBQ0FBQXFyRnVWeGR1ZlVTRkFnQUFoUUlBQUE4QUFBQXdMbTFoYm1sbVpYTjBMbXB6YjI1N0ltVnVZM0o1Y0hScGIyNUpibVp2Y20xaGRHbHZiaUk2ZXlKclpYbEJZMk5sYzNNaU9sdDdJbXRwWkNJNkltMHhJaXdpY0hKdmRHOWpiMndpT2lKcllYTWlMQ0owZVhCbElqb2liV3hyWlcwdGQzSmhjSEJsWkNJc0luVnliQ0k2SW1oMGRIQnpPaTh2Y0d4aGRHWnZjbTB1WVhKcllYWnZMbTVsZENJc0luZHlZWEJ3WldSTFpYa2lPaUpCUVVGQkluMWRMQ0p3YjJ4cFkza2lPaUpsZVVveFpGZHNhMGxxYjJsTlJFRjNUVVJCZDAxRVFYUk5SRUYzVFVNd01FMUVRWGRNVkdkM1RVUkJkRTFFUVhkTlJFRjNUVVJCZDAxRVFYaEphWGRwV1cwNWEyVlRTVFpsZVVwcldWaFNhRkZZVWpCamJXeHBaRmhTYkdONVNUWlhNM05wV1ZoU01HTnRiR2xrV0ZKc1NXcHZhV0ZJVWpCalNFMDJUSGs1ZDFsWVVubGFWemwxVEcxR2VXRXlSakppZVRWcVlqSXdkbGxZVWpCamFUbHFXVmN4ZDFsWGJHNWlhVGt5V1ZkNE1WcFRPSGhOYWswd1RsUlpNMGx1TUhObGVVcG9aRWhTZVdGWFNqRmtSMVZwVDJsS2IyUklVbmRqZW05MlRESkdlV0V5UmpKaWVUVjFXbGhSZGxsWVVqQmphVGxxWWpJMU1GcFhOVEJNVjA1b1pFZFdibUl6U2pWTU0xcG9Za2hXYkV3eU5URmFSMnd3WlZOS09WaFRkMmxhUjJ4Nll6SldkRWxxY0dKWVdERTVJaXdpZEhsd1pTSTZJbk53YkdsMEluMHNJbkJoZVd4dllXUWlPbnNpYVhORmJtTnllWEIwWldRaU9uUnlkV1VzSW0xcGJXVlVlWEJsSWpvaVlYQndiR2xqWVhScGIyNHZkbTVrTG1GeWEyRjJieTVqWVhSaGJHOW5MV1Z1ZEhKNUsycHpiMjRpTENKd2NtOTBiMk52YkNJNklucHBjQ0lzSW5SNWNHVWlPaUp5WldabGNtVnVZMlVpTENKMWNtd2lPaUl3TG5CaGVXeHZZV1FpZlN3aWMyTm9aVzFoVm1WeWMybHZiaUk2SWpRdU15NHdJbjFRU3dFQ0ZRTVVBQUFJQUFDcXNXNVhCUW5vWjFJQkFBQlNBUUFBQ1FBQUFBQUFBQUFBQUFBQXBJRUFBQUFBTUM1d1lYbHNiMkZrVUVzQkFoVURGQUFBQ0FBQXFyRnVWeGR1ZlVTRkFnQUFoUUlBQUE4QUFBQUFBQUFBQUFBQUFLU0JlUUVBQURBdWJXRnVhV1psYzNRdWFuTnZibEJMQlFZQUFBQUFBZ0FDQUhRQUFBQXJCQUFBQUFBIiwicGF5bG9hZEhhc2giOiIzNmRhZWM3MjA2NTYzMzRiMWY1Njc2NDQxYTdlYTU3YjFkMjkwODQ4M2I1ZmFkMmE5MDViYzRjNmZhZDYxM2FhIiwicGF5bG9hZFNpemUiOjkyMiwidmVyc2lvbiI6MX1dLCJvd25lciI6IjBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNjaGVtYSI6ImFya2F2by5jcmVhdG9yLWNhdGFsb2cvMiJ9UEsDBBQAAAgAAKqxblcpGaSCKwIAACsCAAAPAAAAMC5tYW5pZmVzdC5qc29ueyJlbmNyeXB0aW9uSW5mb3JtYXRpb24iOnsia2V5QWNjZXNzIjpbeyJraWQiOiJtMSIsInByb3RvY29sIjoia2FzIiwidHlwZSI6Im1sa2VtLXdyYXBwZWQiLCJ1cmwiOiJodHRwczovL3BsYXRmb3JtLmFya2F2by5uZXQiLCJ3cmFwcGVkS2V5IjoiQUFBQSJ9XSwicG9saWN5IjoiZXlKMWRXbGtJam9pTURBd01EQXdNREF0TURBd01DMDBNREF3TFRnd01EQXRNREF3TURBd01EQXdNREF5SWl3aVltOWtlU0k2ZXlKa1lYUmhRWFIwY21saWRYUmxjeUk2VzNzaVlYUjBjbWxpZFhSbElqb2lhSFIwY0hNNkx5OXdZWFJ5Wlc5dUxtRnlhMkYyYnk1amIyMHZZWFIwY2k5allXMXdZV2xuYmk5MllXeDFaUzh4TWpNME5UWTNJbjFkTENKa2FYTnpaVzBpT2x0ZGZYMD0iLCJ0eXBlIjoic3BsaXQifSwicGF5bG9hZCI6eyJpc0VuY3J5cHRlZCI6dHJ1ZSwibWltZVR5cGUiOiJhcHBsaWNhdGlvbi92bmQuYXJrYXZvLmNyZWF0b3ItY2F0YWxvZytqc29uIiwicHJvdG9jb2wiOiJ6aXAiLCJ0eXBlIjoicmVmZXJlbmNlIiwidXJsIjoiMC5wYXlsb2FkIn0sInNjaGVtYVZlcnNpb24iOiI0LjMuMCJ9UEsBAhUDFAAACAAAqrFuVxh5Q5VZBwAAWQcAAAkAAAAAAAAAAAAAAKSBAAAAADAucGF5bG9hZFBLAQIVAxQAAAgAAKqxblcpGaSCKwIAACsCAAAPAAAAAAAAAAAAAACkgYAHAAAwLm1hbmlmZXN0Lmpzb25QSwUGAAAAAAIAAgB0AAAA2AkAAAAA\",\"index\":[{\"contentID\":\"00000000-0000-4000-8000-00000000a00c\",\"payloadHash\":\"36daec720656334b1f5676441a7ea57b1d2908483b5fad2a905bc4c6fad613aa\",\"payloadSize\":922,\"version\":1}]}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "pointer",
+        "text" : "{\"schema\":\"arkavo.catalog-pointer/2\",\"owner\":\"0a1b2c3d-0000-4000-8000-000000000001\",\"seq\":1,\"catalogHash\":\"3c5a89e80549eb135c5bb6bf1e7128c1429dfc6adcbdfde68c0fc86f42e7dc33\",\"catalogSize\":2658,\"indexHash\":\"927e0b870033d669d10f413d532d940761ea33df53378b816a50b126fec13523\",\"issuedAt\":\"2026-10-19T01:02:03Z\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "listed",
+        "text" : "00000000-0000-4000-8000-00000000a00c"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== remove 12"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Cache-Control" : "no-cache"
+        },
+        "line" : "GET https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://node.example/catalog-documents/3c5a89e80549eb135c5bb6bf1e7128c1429dfc6adcbdfde68c0fc86f42e7dc33"
+      },
+      {
+        "headers" : {
+          "kas" : "https://platform.arkavo.net",
+          "mimeType" : "application/vnd.arkavo.creator-catalog+json"
+        },
+        "line" : "seal",
+        "text" : "{\"uuid\":\"00000000-0000-4000-8000-000000000003\",\"body\":{\"dataAttributes\":[{\"attribute\":\"https://patreon.arkavo.com/attr/campaign/value/1234567\"}],\"dissem\":[]}}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "sealed",
+        "text" : "{\"entries\":[],\"owner\":\"0a1b2c3d-0000-4000-8000-000000000001\",\"schema\":\"arkavo.creator-catalog/2\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "GET https://identity.example/authenticate?account=0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "base64" : "DYKT8963DHjoC5VIjLeacMwJreU7P+N3WiZp2JtCEgk=",
+        "headers" : {
+          "allowed" : "AAECAwQFBgcICQoLDA0ODw=="
+        },
+        "line" : "prompt"
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json",
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "POST https://identity.example/passkeys/credential-attestation",
+        "text" : "{\"credentialId\":\"AAECAwQFBgcICQoLDA0ODw\"}"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Cache-Control" : "no-cache"
+        },
+        "line" : "GET https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+          "Authorization" : "Bearer 2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA",
+          "Content-Type" : "application/json",
+          "If-Match" : "\"1\"",
+          "X-Entity-Token" : "device-token"
+        },
+        "line" : "PUT https://node.example/v2/catalogs/0a1b2c3d-0000-4000-8000-000000000001",
+        "text" : "{\"bundle\":{\"assertion\":{\"authenticatorData\":\"BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQ\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRFlLVDg5NjNESGpvQzVWSWpMZWFjTXdKcmVVN1AtTjNXaVpwMkp0Q0VnayIsIm9yaWdpbiI6Imh0dHBzOi8vaWRlbnRpdHkuZXhhbXBsZSJ9\",\"credentialId\":\"AAECAwQFBgcICQoLDA0ODw\",\"signature\":\"MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMA\"},\"credential\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn-AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq-wsbKztLW2t7i5uru8vb6_wMHCw8TFxsc\",\"pointer\":\"eyJzY2hlbWEiOiJhcmthdm8uY2F0YWxvZy1wb2ludGVyLzIiLCJvd25lciI6IjBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsInNlcSI6MiwiY2F0YWxvZ0hhc2giOiIxMWQyY2MxYzk0NmJhZTgzYThkMTZhOTY1OWNlZjM2ZjBlYjIwMTEyZjkzYjMxNjVkOWY5MGRkMjMwNDc1NjFjIiwiY2F0YWxvZ1NpemUiOjg3NCwiaW5kZXhIYXNoIjoiNGY1M2NkYTE4YzJiYWEwYzAzNTRiYjVmOWEzZWNiZTVlZDEyYWI0ZDhlMTFiYTg3M2MyZjExMTYxMjAyYjk0NSIsImlzc3VlZEF0IjoiMjAyNi0xMC0xOVQwMTowMjowM1oifQ\"},\"document\":\"UEsDBBQAAAgAAKqxbldLgaqGYQAAAGEAAAAJAAAAMC5wYXlsb2FkeyJlbnRyaWVzIjpbXSwib3duZXIiOiIwYTFiMmMzZC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJzY2hlbWEiOiJhcmthdm8uY3JlYXRvci1jYXRhbG9nLzIifVBLAwQUAAAIAACqsW5Xq_k73SsCAAArAgAADwAAADAubWFuaWZlc3QuanNvbnsiZW5jcnlwdGlvbkluZm9ybWF0aW9uIjp7ImtleUFjY2VzcyI6W3sia2lkIjoibTEiLCJwcm90b2NvbCI6ImthcyIsInR5cGUiOiJtbGtlbS13cmFwcGVkIiwidXJsIjoiaHR0cHM6Ly9wbGF0Zm9ybS5hcmthdm8ubmV0Iiwid3JhcHBlZEtleSI6IkFBQUEifV0sInBvbGljeSI6ImV5SjFkV2xrSWpvaU1EQXdNREF3TURBdE1EQXdNQzAwTURBd0xUZ3dNREF0TURBd01EQXdNREF3TURBeklpd2lZbTlrZVNJNmV5SmtZWFJoUVhSMGNtbGlkWFJsY3lJNlczc2lZWFIwY21saWRYUmxJam9pYUhSMGNITTZMeTl3WVhSeVpXOXVMbUZ5YTJGMmJ5NWpiMjB2WVhSMGNpOWpZVzF3WVdsbmJpOTJZV3gxWlM4eE1qTTBOVFkzSW4xZExDSmthWE56WlcwaU9sdGRmWDA9IiwidHlwZSI6InNwbGl0In0sInBheWxvYWQiOnsiaXNFbmNyeXB0ZWQiOnRydWUsIm1pbWVUeXBlIjoiYXBwbGljYXRpb24vdm5kLmFya2F2by5jcmVhdG9yLWNhdGFsb2cranNvbiIsInByb3RvY29sIjoiemlwIiwidHlwZSI6InJlZmVyZW5jZSIsInVybCI6IjAucGF5bG9hZCJ9LCJzY2hlbWFWZXJzaW9uIjoiNC4zLjAifVBLAQIVAxQAAAgAAKqxbldLgaqGYQAAAGEAAAAJAAAAAAAAAAAAAACkgQAAAAAwLnBheWxvYWRQSwECFQMUAAAIAACqsW5Xq_k73SsCAAArAgAADwAAAAAAAAAAAAAApIGIAAAAMC5tYW5pZmVzdC5qc29uUEsFBgAAAAACAAIAdAAAAOACAAAAAA\",\"index\":[]}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "pointer",
+        "text" : "{\"schema\":\"arkavo.catalog-pointer/2\",\"owner\":\"0a1b2c3d-0000-4000-8000-000000000001\",\"seq\":2,\"catalogHash\":\"11d2cc1c946bae83a8d16a9659cef36f0eb20112f93b3165d9f90dd23047561c\",\"catalogSize\":874,\"indexHash\":\"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"issuedAt\":\"2026-10-19T01:02:03Z\"}"
+      }
+    ],
+    "values" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 0",
+        "text" : ""
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 0",
+        "text" : ""
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 0",
+        "text" : "false"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 0",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 1",
+        "text" : "https://arkavo.net/attr/content-category/value/nudity"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 1",
+        "text" : ""
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 1",
+        "text" : "false"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "no policy 1",
+        "text" : "noTier"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 2",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 2",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 2",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 2",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a002\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 3",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter https://arkavo.net/attr/content-category/value/nudity"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 3",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 3",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 3",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a003\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 4",
+        "text" : "https://arkavo.net/attr/content-category/value/nudity https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 4",
+        "text" : "https://patreon.arkavo.com/attr/campaign/value/1234567 https://patreon.arkavo.com/attr/campaign-tier/value/1234567_supporter"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 4",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 4",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign\\/value\\/1234567\"},{\"attribute\":\"https:\\/\\/patreon.arkavo.com\\/attr\\/campaign-tier\\/value\\/1234567_supporter\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a004\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 5",
+        "text" : "https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001 https://arkavo.net/attr/content-category/value/nudity https://arkavo.net/attr/content-category/value/violence"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 5",
+        "text" : "https://arkavo.net/attr/creator/value/0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 5",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 5",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/arkavo.net\\/attr\\/creator\\/value\\/0a1b2c3d-0000-4000-8000-000000000001\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a005\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 6",
+        "text" : "https://example.com/attr/content-category/value/nudity"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 6",
+        "text" : "https://example.com/attr/content-category/value/nudity"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 6",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 6",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/example.com\\/attr\\/content-category\\/value\\/nudity\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a006\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "attributes 7",
+        "text" : "https://arkavo.net/attr/content-category"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "audience 7",
+        "text" : "https://arkavo.net/attr/content-category"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "names an audience 7",
+        "text" : "true"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "policy 7",
+        "text" : "{\"arkavo:classification\":{\"filter\":\"passed\",\"flagged\":[\"nudity\"],\"v\":1},\"body\":{\"dataAttributes\":[{\"attribute\":\"https:\\/\\/arkavo.net\\/attr\\/content-category\"}],\"dissem\":[]},\"uuid\":\"00000000-0000-4000-8000-00000000a007\"}"
+      }
+    ]
+  }
+}

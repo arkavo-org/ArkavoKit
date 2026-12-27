@@ -1,0 +1,297 @@
+{
+  "cases" : {
+    "device tokens" : [
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 0 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/challenge/studio%20one"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/challenge/studio%20one"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "generateKey",
+        "text" : "key/1+="
+      },
+      {
+        "base64" : "AjIS0f1PCjrQPEXFKkCHH0aKvEFuwYH27r/DImzEdTw=",
+        "headers" : {
+
+        },
+        "line" : "attestKey key/1+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/attest",
+        "text" : "{\"attestation_object\":\"YXR0ZXN0YXRpb24gb2Yga2V5LzErPQ==\",\"client_data_hash\":\"AjIS0f1PCjrQPEXFKkCHH0aKvEFuwYH27r/DImzEdTw=\",\"key_id\":\"key/1+=\"}"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/assert-challenge/studio%20one"
+      },
+      {
+        "base64" : "sWs2v/bQuu+1zaX4ANd4yFLLg4/Nyow18rySFBcq49E=",
+        "headers" : {
+
+        },
+        "line" : "generateAssertion key/1+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/assert",
+        "text" : "{\"assertion\":\"YXNzZXJ0aW9uIGJ5IGtleS8xKz0=\",\"client_data_hash\":\"sWs2v/bQuu+1zaX4ANd4yFLLg4/Nyow18rySFBcq49E=\",\"key_id\":\"key/1+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "2D3ShEGgoFhConFhcmthdm9fYWNjb3VudF9pZHgkMGExYjJjM2QtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxZm51bWJlcmEyQQA"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 0 s"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "2D3ShEGgoFhConFhcmthdm9fYWNjb3VudF9pZHgkMGExYjJjM2QtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxZm51bWJlcmEyQQA"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 700 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/assert-challenge/studio%20one"
+      },
+      {
+        "base64" : "KYAGGUoo1Oan1Ka5VzPrGV+fr+WjUUajSnd99j4b1F4=",
+        "headers" : {
+
+        },
+        "line" : "generateAssertion key/1+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/assert",
+        "text" : "{\"assertion\":\"YXNzZXJ0aW9uIGJ5IGtleS8xKz0=\",\"client_data_hash\":\"KYAGGUoo1Oan1Ka5VzPrGV+fr+WjUUajSnd99j4b1F4=\",\"key_id\":\"key/1+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "2D3ShEGgoFhConFhcmthdm9fYWNjb3VudF9pZHgkMGExYjJjM2QtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxZm51bWJlcmEzQQA"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 700 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/assert-challenge/studio%20one"
+      },
+      {
+        "base64" : "iAyG8Q9Hm67tokhjbcl+mwRwajE0SVswr68MOsYKRG4=",
+        "headers" : {
+
+        },
+        "line" : "generateAssertion key/1+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/assert",
+        "text" : "{\"assertion\":\"YXNzZXJ0aW9uIGJ5IGtleS8xKz0=\",\"client_data_hash\":\"iAyG8Q9Hm67tokhjbcl+mwRwajE0SVswr68MOsYKRG4=\",\"key_id\":\"key/1+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "none"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 86400 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/challenge/studio%20one"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "generateKey",
+        "text" : "key/2+="
+      },
+      {
+        "base64" : "4GF97M6KCILlBBVXWuHA8u3+iWhDzp12xzuzC08HNRA=",
+        "headers" : {
+
+        },
+        "line" : "attestKey key/2+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/attest",
+        "text" : "{\"attestation_object\":\"YXR0ZXN0YXRpb24gb2Yga2V5LzIrPQ==\",\"client_data_hash\":\"4GF97M6KCILlBBVXWuHA8u3+iWhDzp12xzuzC08HNRA=\",\"key_id\":\"key/2+=\"}"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/assert-challenge/studio%20one"
+      },
+      {
+        "base64" : "fptZ5eSnUtuqZVszVw1BkPn8t5v6xOoKvjDG/VqnhS0=",
+        "headers" : {
+
+        },
+        "line" : "generateAssertion key/2+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/assert",
+        "text" : "{\"assertion\":\"YXNzZXJ0aW9uIGJ5IGtleS8yKz0=\",\"client_data_hash\":\"fptZ5eSnUtuqZVszVw1BkPn8t5v6xOoKvjDG/VqnhS0=\",\"key_id\":\"key/2+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "2D3ShEGgoFhConFhcmthdm9fYWNjb3VudF9pZHgkMGExYjJjM2QtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxZm51bWJlcmE2QQA"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 700 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/assert-challenge/studio%20one"
+      },
+      {
+        "base64" : "WoaC7+EL6AS2TOG94jEiz6uC6hG/+qIYcjONWmWRg4E=",
+        "headers" : {
+
+        },
+        "line" : "generateAssertion key/2+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/assert",
+        "text" : "{\"assertion\":\"YXNzZXJ0aW9uIGJ5IGtleS8yKz0=\",\"client_data_hash\":\"WoaC7+EL6AS2TOG94jEiz6uC6hG/+qIYcjONWmWRg4E=\",\"key_id\":\"key/2+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "none"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 86400 s"
+      },
+      {
+        "headers" : {
+          "X-Auth-Token" : "2D3ShEGgoFguogJ4JDBhMWIyYzNkLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMQQaatV6G0EA"
+        },
+        "line" : "GET https://identity.example/device-check/challenge/studio%20one"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "generateKey",
+        "text" : "key/3+="
+      },
+      {
+        "base64" : "HILlok72nYP2kpp1VR+N1yCyy0gQpQC2BbpZ7X1/gjA=",
+        "headers" : {
+
+        },
+        "line" : "attestKey key/3+="
+      },
+      {
+        "headers" : {
+          "Content-Type" : "application/json"
+        },
+        "line" : "POST https://identity.example/device-check/attest",
+        "text" : "{\"attestation_object\":\"YXR0ZXN0YXRpb24gb2Yga2V5LzMrPQ==\",\"client_data_hash\":\"HILlok72nYP2kpp1VR+N1yCyy0gQpQC2BbpZ7X1/gjA=\",\"key_id\":\"key/3+=\"}"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "none"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "== after 86400 s"
+      },
+      {
+        "headers" : {
+
+        },
+        "line" : "token",
+        "text" : "none"
+      }
+    ]
+  }
+}
