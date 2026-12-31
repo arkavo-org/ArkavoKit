@@ -52,6 +52,9 @@ has the name that the directory gives it.
   `IrohPublisher.list(_:requiredStoredAudience:requiredNewAudience:phase:)` finishes it with no other upload.
 - A `CatalogCommitFailure` means that the archive is on the node and isn't listed. It has the same value, the signed update
   when that can still be sent, and with `.notApproved` what the app's own check threw.
+- With `.ingestUnconfirmed` the archive was pushed and the node hadn't confirmed it within `ingestTimeout`, 20 minutes unless
+  the app gives another. That is no refusal: keep the failure's `unlisted` and finish it later with `list`, which says
+  `.payloadNotIngested` as long as the node doesn't hold the archive.
 - `IrohPublishError(catalogError:publication:)` reads every failure of a publish, a rename, a removal or a catalog read as one type.
   Handle a `CancellationError`, and what the app's own node or check threw, before it.
 - After `.outcomeUnknown` read the catalog: the update may have been saved.

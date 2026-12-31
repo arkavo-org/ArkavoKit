@@ -48,8 +48,8 @@ public struct UnlistedPublication: Codable, Hashable, Sendable {
     }
 }
 
-/// A publish whose catalog commit failed after the upload: the archive is on the node, and the catalog doesn't list it,
-/// or with `.outcomeUnknown` may list it.
+/// A publish that failed after the upload: the archive is on the node, or with `.ingestUnconfirmed` was pushed to it and may
+/// not be there yet, and the catalog doesn't list it, or with `.outcomeUnknown` may list it.
 public struct CatalogCommitFailure: Error {
     public let publication: CatalogPublication
     /// The update to commit again; nil when there is none that can be sent (it is spent).

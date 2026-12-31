@@ -56,6 +56,7 @@ struct PublisherHarness {
     /// - Parameter sessionToken: Reads the session for `clearCatalog(of:)`; the stored token by default.
     /// - Parameter everyone: The creator's choice of everyone on Arkavo, as the catalog service reads it.
     /// - Parameter paidInEveryoneCatalog: The catalog service's.
+    /// - Parameter ingestTimeout: How long a push waits for its ingest; the publisher's default when nil.
     /// - Parameter stub, defaults, manifests: Another harness's, for a second publisher over what the first one left.
     init(for testCase: XCTestCase, sub: String = TestTokens.sub, token: String? = nil,
          expectedNodeID: String? = nil, archiveSize: Int64 = PublisherHarness.size,
@@ -64,7 +65,7 @@ struct PublisherHarness {
          nodeFailure: (any Error)? = nil,
          sessionToken: (@Sendable () -> StoredSession)? = nil,
          everyone: @escaping @Sendable (_ sub: String) async throws -> Bool = { _ in false },
-         paidInEveryoneCatalog: Bool = false, stub: CatalogStub? = nil, defaults: UserDefaults? = nil, manifests: CatalogManifestDirectory? = nil) {
+         paidInEveryoneCatalog: Bool = false, ingestTimeout: TimeInterval? = nil, stub: CatalogStub? = nil, defaults: UserDefaults? = nil, manifests: CatalogManifestDirectory? = nil) {
         // The fixture attestation names one subject, so the stub checks the bundles of that one alone.
         let stub = stub ?? CatalogStub(sub: sub, verifiesBundles: sub == TestTokens.sub)
         let defaults = defaults ?? ThrowawayDefaults.make(for: testCase)
@@ -115,7 +116,8 @@ struct PublisherHarness {
             },
             published: published, publishEntitlement: TestServices.publishEntitlement, untitled: TestServices.untitled,
             deviceToken: deviceToken.provide, approval: approval, blake3: CatalogStub.hash, now: { clock.now },
-            sleep: { clock.sleep($0) }, fileSize: { _ in archiveSize },
+            sleep: { try await clock.sleep($0) }, ingestTimeout: ingestTimeout ?? IrohPublisher.defaultIngestTimeout,
+            fileSize: { _ in archiveSize },
             fileHash: { _ in
                 archiveHashes.change { $0 += 1 }
                 return try archiveHash.get()
@@ -258,14 +260,19 @@ extension PublisherHarness {
     final class Clock: Sendable {
         private let time = Slot(PublisherHarness.now)
         private let slept = Slot<[TimeInterval]>([])
+        private let sleepHook = Slot<(@Sendable () async throws -> Void)?>(nil)
 
         var now: Date { time.value }
         var sleeps: [TimeInterval] { slept.value }
 
         func advance(_ seconds: TimeInterval) { time.change { $0 += seconds } }
 
-        func sleep(_ seconds: TimeInterval) {
+        /// Runs in each sleep, which ends with what it throws.
+        func onSleep(_ hook: @escaping @Sendable () async throws -> Void) { sleepHook.value = hook }
+
+        func sleep(_ seconds: TimeInterval) async throws {
             slept.change { $0.append(seconds) }
+            try await sleepHook.value?()
             advance(seconds)
         }
     }
