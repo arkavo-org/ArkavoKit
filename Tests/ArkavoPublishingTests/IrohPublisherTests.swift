@@ -610,15 +610,13 @@ final class IrohPublisherTests: XCTestCase {
 
     func testAPublishCancelledInTheIngestWaitEndsAtOnce() async throws {
         let h = await harness { await $0.setBlobSizes([nil]) }
-        let running = PublisherHarness.Slot<(@Sendable () -> Void)?>(nil)
+        // The wait cancels the task it runs in, then sleeps as the publisher's own does.
         h.clock.onSleep {
-            running.value?()
+            withUnsafeCurrentTask { $0?.cancel() }
             try await Task.sleep(for: .seconds(600))
         }
-        let task = Task { await h.publish() }
-        running.value = { task.cancel() }
 
-        let outcome = await task.value
+        let outcome = await Task { await h.publish() }.value
 
         XCTAssertTrue(outcome.other is CancellationError, "\(outcome)")
         XCTAssertEqual(h.clock.sleeps, [1])

@@ -110,7 +110,7 @@ final class FinishLaterTests: XCTestCase {
         XCTAssertEqual(later.published.links(sub: sub), [policyID: fileKey])
     }
 
-    /// The same in the app that ran the publish: the signed update is sent as it is.
+    /// The same in the app that ran the publish, once the node holds the archive: the signed update is sent as it is.
     func testTheKeptUpdateListsAnArchiveConfirmedAfterTheWait() async throws {
         let h = PublisherHarness(for: self, ingestTimeout: 5)
         await h.stub.setBlobSizes([nil])

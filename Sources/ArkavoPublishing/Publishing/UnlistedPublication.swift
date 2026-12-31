@@ -48,11 +48,14 @@ public struct UnlistedPublication: Codable, Hashable, Sendable {
     }
 }
 
-/// A publish that failed after the upload: the archive is on the node, or with `.ingestUnconfirmed` was pushed to it and may
-/// not be there yet, and the catalog doesn't list it, or with `.outcomeUnknown` may list it.
+/// A publish that failed after the upload: the catalog doesn't list the archive, or with `.outcomeUnknown` may list it. The
+/// archive is on the node, but with `.ingestUnconfirmed` it may not be there yet: then the retry is
+/// `IrohPublisher.list(_:requiredStoredAudience:requiredNewAudience:phase:)` with `unlisted`, which asks the node first, and
+/// neither a commit of `prepared` nor another upload.
 public struct CatalogCommitFailure: Error {
     public let publication: CatalogPublication
-    /// The update to commit again; nil when there is none that can be sent (it is spent).
+    /// The update to commit again; nil when there is none that can be sent (it is spent). With `.ingestUnconfirmed` don't
+    /// commit it until the node holds the archive: sent before, it is refused with `.payloadNotIngested`.
     public let prepared: PreparedCatalogUpdate?
     public let error: IrohPublishError
     /// What the app's own `UploadApproving` threw, with the error `.notApproved`; nil with any other. The listing can be

@@ -341,10 +341,12 @@ public final class IrohPublisher: Sendable {
     }
 
     /// Commits a kept prepared update again with the current token, then records what it lists as published by the
-    /// signed-in account. Throws a `CatalogCommitFailure` that keeps the update unless it is spent. An update that lists
-    /// nothing, a removal, a rename or a profile, is `CatalogTagService.commit(_:phase:)`'s: here it is `.notAccepted`, with
-    /// nothing sent. An update whose archive isn't the recording's newest one any more, or whose
-    /// recording was removed since, is `.newerArchiveUploaded` or `.removedSinceUpload`, here and in the other retries.
+    /// signed-in account. It doesn't ask whether the node holds the archive: after `.ingestUnconfirmed` use
+    /// `list(_:requiredStoredAudience:requiredNewAudience:phase:)`, which does. Throws a
+    /// `CatalogCommitFailure` that keeps the update unless it is spent. An update that lists nothing, a removal, a rename or
+    /// a profile, is `CatalogTagService.commit(_:phase:)`'s: here it is `.notAccepted`, with nothing sent. An update
+    /// whose archive isn't the recording's newest one any more, or whose recording was removed since, is
+    /// `.newerArchiveUploaded` or `.removedSinceUpload`, here and in the other retries.
     @discardableResult
     public func commit(_ prepared: PreparedCatalogUpdate, phase: @escaping PhaseHandler = { _ in }) async throws
         -> PublishedEntry {
@@ -452,7 +454,8 @@ public final class IrohPublisher: Sendable {
     /// Finishes a publish that uploaded its archive but didn't list it. Before the one prompt: the account has to be
     /// the one that uploaded it (`.notSignedIn`), no later archive of the recording was uploaded from this device
     /// (`.newerArchiveUploaded`) and the recording wasn't removed since (`.removedSinceUpload`), the node has to hold the
-    /// archive (`.payloadNotIngested`: publish it again, or after `.ingestUnconfirmed` finish it later), and a source has to have its manifest (`.missingManifest`),
+    /// archive (`.payloadNotIngested`: publish it again, but after `.ingestUnconfirmed` try this again later first), and a
+    /// source has to have its manifest (`.missingManifest`),
     /// whose Policy ID is the value's (`.invalidPolicyID`). Then
     /// `list(_:for:requiredStoredAudience:requiredNewAudience:phase:)` of the publication. An archive that turns out to be
     /// listed already is not signed for again. One this device listed before is not listed anew: it was removed since, from

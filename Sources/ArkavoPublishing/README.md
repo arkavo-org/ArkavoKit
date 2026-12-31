@@ -50,11 +50,12 @@ has the name that the directory gives it.
 
 - Keep the `UnlistedPublication` that `onUploaded` gives until the publish returns. After a failure or a relaunch
   `IrohPublisher.list(_:requiredStoredAudience:requiredNewAudience:phase:)` finishes it with no other upload.
-- A `CatalogCommitFailure` means that the archive is on the node and isn't listed. It has the same value, the signed update
-  when that can still be sent, and with `.notApproved` what the app's own check threw.
-- With `.ingestUnconfirmed` the archive was pushed and the node hadn't confirmed it within `ingestTimeout`, 20 minutes unless
-  the app gives another. That is no refusal: keep the failure's `unlisted` and finish it later with `list`, which says
-  `.payloadNotIngested` as long as the node doesn't hold the archive.
+- A `CatalogCommitFailure` with any error but `.ingestUnconfirmed` means that the archive was uploaded and isn't listed. It has
+  the same value, the signed update when that can still be sent, and with `.notApproved` what the app's own check threw.
+- With `.ingestUnconfirmed` the node hadn't confirmed the pushed archive within `ingestTimeout`, 20 minutes unless the app gives
+  another, and may not hold it yet. That is no refusal. The retry is `list` with the failure's `unlisted`, some time later: it
+  asks the node first. Don't commit the kept update until the node holds the archive, and don't upload it again meanwhile.
+  `list` says `.payloadNotIngested` as long as the node doesn't hold it: try `list` again later.
 - `IrohPublishError(catalogError:publication:)` reads every failure of a publish, a rename, a removal or a catalog read as one type.
   Handle a `CancellationError`, and what the app's own node or check threw, before it.
 - After `.outcomeUnknown` read the catalog: the update may have been saved.
