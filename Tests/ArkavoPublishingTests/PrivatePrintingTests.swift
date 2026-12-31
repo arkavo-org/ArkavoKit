@@ -53,6 +53,7 @@ final class PrivatePrintingTests: XCTestCase {
             ("newerArchiveUploaded", .newerArchiveUploaded),
             ("removedSinceUpload", .removedSinceUpload),
             ("notApproved", .notApproved),
+            ("ingestUnconfirmed", .ingestUnconfirmed),
         ]
         for (line, error) in publishing { assertPrints(line, error) }
         let catalog: [(String, CatalogTagError)] = [

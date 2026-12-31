@@ -29,12 +29,11 @@ public final class IrohPublisher: Sendable {
 
     public static let maximumArchiveSize = Int64(CatalogField.maxPayloadSize)
 
-    /// How long ingest confirmation waits: 120 seconds plus 60 for each started GiB of archive.
-    static func ingestTimeout(forSize size: Int64) -> TimeInterval {
-        120 + 60 * (Double(size) / 1_073_741_824).rounded(.up)
-    }
+    /// How long a push waits for the node to confirm the archive unless the app says otherwise: 20 minutes. An archive can
+    /// have gigabytes, and others can be ahead of it.
+    public static let defaultIngestTimeout: TimeInterval = 1_200
     /// The waits between ingest polls, in seconds; the last repeats.
-    static let ingestPollDelays: [TimeInterval] = [1, 2, 3, 5]
+    static let ingestPollDelays: [TimeInterval] = [1, 2, 3, 5, 10, 15]
     /// How long a push waits, after its ingest is confirmed, for a node that records owners to record this one, asked
     /// every `ownerPollDelay`, the last time at the bound. When the wait ends without an owner the catalog is sent
     /// anyway, and the node decides.
@@ -66,6 +65,7 @@ public final class IrohPublisher: Sendable {
     private let untitled: String
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private let ingestTimeout: TimeInterval
     private let fileSize: @Sendable (URL) throws -> Int64
     /// The archive's iroh blob hash (lowercase hex BLAKE3 of its bytes), taken before the passkey prompt.
     private let fileHash: @Sendable (URL) throws -> String
@@ -90,6 +90,8 @@ public final class IrohPublisher: Sendable {
     /// - Parameter deviceToken: `DeviceTokenProvider.token(for:minimumFreshness:)`: asked before the publish session,
     ///   and again for what follows a push. The catalog service asks it before the catalog is saved.
     /// - Parameter approval: The app's own say before an upload and before each signature that lists one.
+    /// - Parameter ingestTimeout: How long to wait after a push, in seconds, for the node to confirm the archive. The node
+    ///   is asked at least once, and once more when the time is up; then it is `.ingestUnconfirmed`.
     /// - Parameter fileHash: Lowercase hex BLAKE3 of the file's bytes, which is what the push returns.
     /// - Parameter recordingManifest: The archive's `manifest.json` bytes; the metadata's policy comes from them.
     public init(serviceURL: URL,
@@ -107,6 +109,7 @@ public final class IrohPublisher: Sendable {
                 blake3: @escaping @Sendable (Data) -> String = { IrohBLAKE3.hex($0) },
                 now: @escaping @Sendable () -> Date = { Date() },
                 sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+                ingestTimeout: TimeInterval = IrohPublisher.defaultIngestTimeout,
                 fileSize: @escaping @Sendable (URL) throws -> Int64 = {
                     (try FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.int64Value ?? 0
                 },
@@ -126,6 +129,7 @@ public final class IrohPublisher: Sendable {
         self.untitled = untitled
         self.now = now
         self.sleep = sleep
+        self.ingestTimeout = ingestTimeout
         self.fileSize = fileSize
         self.fileHash = fileHash
         self.recordingManifest = recordingManifest
@@ -175,8 +179,9 @@ public final class IrohPublisher: Sendable {
     /// owners the wait for the record), which is skipped for an archive the catalog already lists and the node still holds,
     /// and last the catalog commit.
     ///
-    /// Throws `IrohPublishError` for a failure before the commit, `CatalogCommitFailure` for one at it or for a session
-    /// that is no longer the account's after the push, `CancellationError` for a cancelled task, and what `node` threw, or
+    /// Throws `IrohPublishError` for a failure before the commit, `CatalogCommitFailure` for one at it, for a session
+    /// that is no longer the account's after the push, or for an archive the node hasn't confirmed in time
+    /// (`.ingestUnconfirmed`), `CancellationError` for a cancelled task, and what `node` threw, or
     /// `approval` before the upload, unchanged. A commit that needs another signature which `approval` refuses is a
     /// `CatalogCommitFailure` too, with the error `.notApproved`. It is for the account signed in when it starts: once
     /// another one is, it is `.notSignedIn`.
@@ -336,10 +341,12 @@ public final class IrohPublisher: Sendable {
     }
 
     /// Commits a kept prepared update again with the current token, then records what it lists as published by the
-    /// signed-in account. Throws a `CatalogCommitFailure` that keeps the update unless it is spent. An update that lists
-    /// nothing, a removal, a rename or a profile, is `CatalogTagService.commit(_:phase:)`'s: here it is `.notAccepted`, with
-    /// nothing sent. An update whose archive isn't the recording's newest one any more, or whose
-    /// recording was removed since, is `.newerArchiveUploaded` or `.removedSinceUpload`, here and in the other retries.
+    /// signed-in account. It doesn't ask whether the node holds the archive: after `.ingestUnconfirmed` use
+    /// `list(_:requiredStoredAudience:requiredNewAudience:phase:)`, which does. Throws a
+    /// `CatalogCommitFailure` that keeps the update unless it is spent. An update that lists nothing, a removal, a rename or
+    /// a profile, is `CatalogTagService.commit(_:phase:)`'s: here it is `.notAccepted`, with nothing sent. An update
+    /// whose archive isn't the recording's newest one any more, or whose recording was removed since, is
+    /// `.newerArchiveUploaded` or `.removedSinceUpload`, here and in the other retries.
     @discardableResult
     public func commit(_ prepared: PreparedCatalogUpdate, phase: @escaping PhaseHandler = { _ in }) async throws
         -> PublishedEntry {
@@ -447,7 +454,8 @@ public final class IrohPublisher: Sendable {
     /// Finishes a publish that uploaded its archive but didn't list it. Before the one prompt: the account has to be
     /// the one that uploaded it (`.notSignedIn`), no later archive of the recording was uploaded from this device
     /// (`.newerArchiveUploaded`) and the recording wasn't removed since (`.removedSinceUpload`), the node has to hold the
-    /// archive still (`.payloadNotIngested`: publish it again), and a source has to have its manifest (`.missingManifest`),
+    /// archive (`.payloadNotIngested`: publish it again, but after `.ingestUnconfirmed` try this again later first), and a
+    /// source has to have its manifest (`.missingManifest`),
     /// whose Policy ID is the value's (`.invalidPolicyID`). Then
     /// `list(_:for:requiredStoredAudience:requiredNewAudience:phase:)` of the publication. An archive that turns out to be
     /// listed already is not signed for again. One this device listed before is not listed anew: it was removed since, from
@@ -883,10 +891,11 @@ public final class IrohPublisher: Sendable {
         await onUploaded(UnlistedPublication(publication, account: account))
         _ = try await tokenAfterPush(of: publication, for: prepared)
         await phase(.confirming)
-        do {
-            try await confirmIngest(hash: hash, size: Int64(clamping: publication.payloadSize))
-        } catch IrohPublishError.notAccepted {
-            throw try await uploadFailure(of: publication, account: account)
+        guard try await confirmIngest(hash: hash, size: Int64(clamping: publication.payloadSize)) else {
+            let token = try await tokenAfterPush(of: publication, for: prepared)
+            if let refusal = await ownerRefusal(of: publication, token: token) { throw refusal }
+            log("Publisher: the node didn't confirm the pushed archive in time; nothing saved")
+            throw CatalogCommitFailure(publication: publication, prepared: prepared, error: .ingestUnconfirmed, account: account)
         }
         if recordsOwners { try await confirmOwner(of: publication, token: tokenAfterPush(of: publication, for: prepared)) }
     }
@@ -896,10 +905,15 @@ public final class IrohPublisher: Sendable {
     /// with.
     private func uploadFailure(of publication: CatalogPublication, account: String) async throws -> IrohPublishError {
         let token = try await self.token(of: account)
+        return await ownerRefusal(of: publication, token: token) ?? .notAccepted
+    }
+
+    /// The refusal of an archive that another account owns on the node; nil when the node doesn't say so.
+    private func ownerRefusal(of publication: CatalogPublication, token: String) async -> IrohPublishError? {
         let entityToken = await deviceToken(token)
         guard case .owner(.anotherAccount) = await ownership(hash: publication.payloadHash, token: token,
                                                              entityToken: entityToken) else {
-            return .notAccepted
+            return nil
         }
         log("Publisher: another account owns this archive on the node")
         return .recordingBelongsToAnotherAccount(title: publication.title)
@@ -978,19 +992,20 @@ public final class IrohPublisher: Sendable {
         }
     }
 
-    /// Polls `GET /blobs/<hash>` until the node reports the archive's size.
-    private func confirmIngest(hash: String, size: Int64) async throws {
+    /// Polls `GET /blobs/<hash>` until the node reports the archive's size, the last time at `ingestTimeout`. False when it
+    /// hasn't by then. Bounded as `confirmOwner` is: by the waits summed, and by the clock.
+    private func confirmIngest(hash: String, size: Int64) async throws -> Bool {
         let start = now()
-        let timeout = Self.ingestTimeout(forSize: size)
+        var waited: TimeInterval = 0
         var attempt = 0
         while true {
-            if await blob(hash) == .held(size) { return }
+            if await blob(hash) == .held(size) { return true }
             try Task.checkCancellation()
-            let delay = Self.ingestPollDelays[min(attempt, Self.ingestPollDelays.count - 1)]
-            guard now().timeIntervalSince(start) + delay <= timeout else {
-                throw IrohPublishError.notAccepted
-            }
+            let left = ingestTimeout - max(waited, now().timeIntervalSince(start))
+            guard left > 0 else { return false }
+            let delay = min(left, Self.ingestPollDelays[min(attempt, Self.ingestPollDelays.count - 1)])
             try await sleep(delay)
+            waited += delay
             attempt += 1
         }
     }

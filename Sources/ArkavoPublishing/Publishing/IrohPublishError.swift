@@ -116,9 +116,18 @@ public enum IrohPublishError: Error, Hashable {
     /// entry's recording, or nil when the recording is not on this device. Removing that entry is what clears it.
     case listedEntryRefused(title: String?)
     /// The node refused the catalog because it doesn't hold the archive this publish lists
-    /// (`CatalogContentID.nodeUningestedPayload`), or no longer holds the one to finish listing. Publishing again
-    /// uploads the archive.
+    /// (`CatalogContentID.nodeUningestedPayload`), or doesn't hold the one to finish listing. Publishing again
+    /// uploads the archive. After an `.ingestUnconfirmed` don't do that at once, but try `IrohPublisher.list` again later: the
+    /// node can still be at work on the archive, and its answer is the same for one it hasn't finished, one it didn't take and
+    /// one it no longer has.
     case payloadNotIngested
+    /// The archive was pushed, and the node hadn't confirmed it when the wait was over (`IrohPublisher`'s `ingestTimeout`).
+    /// This is no refusal: the node can still be checking the archive. It can also have refused it, since it answers both the
+    /// same way, and this can't say which. A `CatalogCommitFailure` alone has it. Nothing was saved. The retry is
+    /// `IrohPublisher.list(_:requiredStoredAudience:requiredNewAudience:phase:)` with the failure's `unlisted`, some time
+    /// later: once the node holds the archive it lists it with no other upload. Don't commit the failure's `prepared` before
+    /// that, and don't upload the archive again meanwhile.
+    case ingestUnconfirmed
     /// A retry, or a listing finished later, is of an archive that isn't the recording's newest one: this device uploaded
     /// another archive of it since, which is the one to list. Nothing is signed, and there is nothing to keep for later.
     case newerArchiveUploaded
@@ -330,6 +339,7 @@ extension IrohPublishError {
         case .otherEntryRefused: "otherEntryRefused"
         case .listedEntryRefused(let title): "listedEntryRefused(hasTitle: \(title != nil))"
         case .payloadNotIngested: "payloadNotIngested"
+        case .ingestUnconfirmed: "ingestUnconfirmed"
         case .newerArchiveUploaded: "newerArchiveUploaded"
         case .removedSinceUpload: "removedSinceUpload"
         case .notApproved: "notApproved"

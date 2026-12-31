@@ -1,21 +1,35 @@
 import XCTest
 import Foundation
 import CoreMedia
+import CryptoKit
 import Network
 import os
 import OpenTDFKit
 @testable import ArkavoStreaming
 @testable import ArkavoMedia
 
-/// Integration tests for NTDF-RTMP streaming
-/// Tests against production server at platform.arkavo.net
+/// Integration tests for NTDF-RTMP streaming. The KAS's answer is fixed, so no test depends on the network; the
+/// full-flow test also needs a local RTMP server.
 final class NTDFStreamingTests: XCTestCase {
 
     // MARK: - Test Configuration
 
-    let kasURL = URL(string: "https://platform.arkavo.net")!
+    let kasURL = URL(string: "https://kas.test")!
+    let kasPublicKey = P256.KeyAgreement.PrivateKey().publicKey
     let rtmpURL = "rtmp://localhost:1935"
     let testStreamKey = "live/test-ntdf-\(UUID().uuidString.prefix(8))"
+
+    /// A key service whose KAS answers the public key request with `kasPublicKey`, and any other with a 404.
+    private func makeKASService() -> KASPublicKeyService {
+        let pem = kasPublicKey.pemRepresentation
+        return KASPublicKeyService(kasURL: kasURL) { request in
+            let isKeyRequest = request.httpMethod == "GET"
+                && request.url?.absoluteString == "https://kas.test/kas/v2/kas_public_key?algorithm=ec"
+            let response = HTTPURLResponse(url: request.url!, statusCode: isKeyRequest ? 200 : 404,
+                                           httpVersion: "HTTP/1.1", headerFields: nil)!
+            return (try JSONEncoder().encode(["public_key": pem, "kid": "ec:secp256r1"]), response)
+        }
+    }
 
     /// Skips the current test unless something accepts TCP connections at `rtmpURL`.
     ///
@@ -60,11 +74,12 @@ final class NTDFStreamingTests: XCTestCase {
     // MARK: - KAS Public Key Tests
 
     func testKASPublicKeyFetch() async throws {
-        let kasService = KASPublicKeyService(kasURL: kasURL)
+        let kasService = makeKASService()
         let publicKey = try await kasService.fetchPublicKey()
 
         // Verify compressed P-256 key (33 bytes)
         XCTAssertEqual(publicKey.count, 33, "Expected 33-byte compressed P-256 key")
+        XCTAssertEqual(publicKey, kasPublicKey.compressedRepresentation)
 
         // Verify it starts with 0x02 or 0x03 (compressed point prefix)
         let prefix = publicKey[0]
@@ -75,7 +90,7 @@ final class NTDFStreamingTests: XCTestCase {
     }
 
     func testKASMetadataCreation() async throws {
-        let kasService = KASPublicKeyService(kasURL: kasURL)
+        let kasService = makeKASService()
         let kasMetadata = try await kasService.createKasMetadata()
 
         // Verify we can get the public key back
@@ -91,7 +106,7 @@ final class NTDFStreamingTests: XCTestCase {
     /// still streams with it.
     @available(*, deprecated)
     func testCollectionCreation() async throws {
-        let kasService = KASPublicKeyService(kasURL: kasURL)
+        let kasService = makeKASService()
         let kasMetadata = try await kasService.createKasMetadata()
 
         // Build collection
@@ -110,7 +125,7 @@ final class NTDFStreamingTests: XCTestCase {
     /// Deprecated itself so that calling the deprecated builder does not warn.
     @available(*, deprecated)
     func testCollectionEncryption() async throws {
-        let kasService = KASPublicKeyService(kasURL: kasURL)
+        let kasService = makeKASService()
         let kasMetadata = try await kasService.createKasMetadata()
 
         let collection = try await NanoTDFCollectionBuilder()
@@ -132,7 +147,7 @@ final class NTDFStreamingTests: XCTestCase {
     // MARK: - NTDFStreamingManager Tests
 
     func testNTDFStreamingManagerInitialization() async throws {
-        let manager = NTDFStreamingManager(kasURL: kasURL)
+        let manager = NTDFStreamingManager(kasService: makeKASService())
 
         // Initialize
         try await manager.initialize()
@@ -160,7 +175,7 @@ final class NTDFStreamingTests: XCTestCase {
     func testFullStreamingFlow() async throws {
         try skipUnlessRTMPServerIsListening()
 
-        let manager = NTDFStreamingManager(kasURL: kasURL)
+        let manager = NTDFStreamingManager(kasService: makeKASService())
 
         // Initialize
         try await manager.initialize()
@@ -229,7 +244,7 @@ final class NTDFStreamingTests: XCTestCase {
     // MARK: - Error Handling Tests
 
     func testNotInitializedError() async throws {
-        let manager = NTDFStreamingManager(kasURL: kasURL)
+        let manager = NTDFStreamingManager(kasService: makeKASService())
 
         // Try to connect without initializing
         do {
@@ -251,7 +266,7 @@ final class NTDFStreamingTests: XCTestCase {
     }
 
     func testNotStreamingError() async throws {
-        let manager = NTDFStreamingManager(kasURL: kasURL)
+        let manager = NTDFStreamingManager(kasService: makeKASService())
 
         // Initialize but don't connect
         try await manager.initialize()

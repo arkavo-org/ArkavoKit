@@ -555,14 +555,73 @@ final class IrohPublisherTests: XCTestCase {
         XCTAssertEqual(h.clock.sleeps, [1, 2, 3, 5])
     }
 
-    func testIngestThatIsNeverConfirmedIsNotAccepted() async throws {
+    /// The error of a publish whose archive the node didn't confirm, with what finishes it later.
+    private func assertUnconfirmed(_ h: PublisherHarness, _ reason: String = "", file: StaticString = #filePath,
+                                   line: UInt = #line) async throws {
+        let outcome = await h.publish()
+        let failure = try XCTUnwrap(outcome.atCommit, "\(reason) \(outcome)", file: file, line: line)
+        XCTAssertEqual(failure.error, .ingestUnconfirmed, reason, file: file, line: line)
+        XCTAssertNotEqual(failure.error, .notAccepted, "a refusal is another error", file: file, line: line)
+        XCTAssertNotNil(failure.prepared, "\(reason): the signed update is kept", file: file, line: line)
+        XCTAssertEqual(failure.unlisted.payloadHash, archiveHash, reason, file: file, line: line)
+        XCTAssertEqual(failure.unlisted.account, sub, reason, file: file, line: line)
+    }
+
+    func testIngestIsWaitedForTwentyMinutesByDefault() async throws {
+        XCTAssertEqual(IrohPublisher.defaultIngestTimeout, 1_200)
         let h = await harness { await $0.setBlobSizes([nil]) }
-        await assertPublish(h, throws: .notAccepted)
-        // 120 s plus 60 s for the one started GiB of the archive.
-        XCTAssertLessThanOrEqual(h.clock.sleeps.reduce(0, +), 180)
-        XCTAssertGreaterThan(h.clock.sleeps.reduce(0, +), 170)
-        XCTAssertEqual(IrohPublisher.ingestTimeout(forSize: 3 * 1_073_741_824 + 1), 360)
+        try await assertUnconfirmed(h)
+        XCTAssertEqual(h.clock.sleeps.prefix(7), [1, 2, 3, 5, 10, 15, 15])
+        XCTAssertEqual(h.clock.sleeps.reduce(0, +), 1_200, "the last ask is when the time is up")
+        assertEqual(await h.lines().filter { $0 == ingestPoll }.count, h.clock.sleeps.count + 1)
+        assertEqual(await h.pushes(), 1)
         assertEqual(await h.puts().count, 0, "nothing is listed")
+    }
+
+    func testTheAppSaysHowLongIngestIsWaitedFor() async throws {
+        for (timeout, sleeps) in [(0, []), (1, [1]), (5, [1, 2, 2]), (30, [1, 2, 3, 5, 10, 9])] as [(TimeInterval, [TimeInterval])] {
+            let h = PublisherHarness(for: self, ingestTimeout: timeout)
+            await h.stub.setBlobSizes([nil])
+            try await assertUnconfirmed(h, "\(timeout)")
+            XCTAssertEqual(h.clock.sleeps, sleeps, "\(timeout)")
+        }
+        // Confirmed at the last ask.
+        let h = PublisherHarness(for: self, ingestTimeout: 5)
+        await h.stub.setBlobSizes([nil, nil, nil, PublisherHarness.size])
+        _ = try await published(h)
+        XCTAssertEqual(h.clock.sleeps, [1, 2, 2])
+    }
+
+    func testTheIngestWaitCountsTheTimeItsReadsTakeAndEndsWithAClockThatStands() async throws {
+        let slow = PublisherHarness(for: self, ingestTimeout: 30)
+        await slow.stub.setBlobSizes([nil])
+        let (clock, poll) = (slow.clock, "/blobs/\(archiveHash)")
+        slow.wire.before { if $0.url?.path == poll { clock.advance(10) } }
+        try await assertUnconfirmed(slow, "slow reads")
+        XCTAssertEqual(slow.clock.sleeps, [1, 2])
+
+        let back = PublisherHarness(for: self, ingestTimeout: 5)
+        await back.stub.setBlobSizes([nil])
+        let standing = back.clock
+        standing.onSleep { standing.advance(-15) }
+        try await assertUnconfirmed(back, "a clock set back")
+        XCTAssertEqual(back.clock.sleeps, [1, 2, 2])
+    }
+
+    func testAPublishCancelledInTheIngestWaitEndsAtOnce() async throws {
+        let h = await harness { await $0.setBlobSizes([nil]) }
+        // The wait cancels the task it runs in, then sleeps as the publisher's own does.
+        h.clock.onSleep {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await Task.sleep(for: .seconds(600))
+        }
+
+        let outcome = await Task { await h.publish() }.value
+
+        XCTAssertTrue(outcome.other is CancellationError, "\(outcome)")
+        XCTAssertEqual(h.clock.sleeps, [1])
+        assertEqual(await h.lines().filter { $0 == ingestPoll }.count, 1, "no other ask")
+        assertEqual(await h.puts().count, 0, "nothing saved")
     }
 
     func testAListedArchiveTheNodeDoesNotServeIsNeverSavedUnconfirmed() async throws {
@@ -572,11 +631,11 @@ final class IrohPublisherTests: XCTestCase {
         // The node answers 404 for an archive the catalog lists. The archive is pushed again; what never happens is
         // that the 404 is taken for an ingest and a catalog is sent.
         await h.stub.setBlobSizes([nil])
-        await assertPublish(h, throws: .notAccepted)
+        try await assertUnconfirmed(h)
 
         assertEqual(await h.pushes(), 2)
         assertEqual(await h.puts().count, 1, "only the first publish's")
-        XCTAssertFalse(IrohPublishError.notAccepted.asksForUpload)
+        XCTAssertFalse(IrohPublishError.ingestUnconfirmed.asksForUpload)
     }
 
     // MARK: - The checks before any prompt
@@ -936,6 +995,7 @@ final class IrohPublisherTests: XCTestCase {
         .everyoneNotPermitted, .everyoneUnchecked, .missingManifest(title: "Old take"), .catalogChecksFailed,
         .obsoleteEncryption, .recordingNotPackaged, .obsoleteCryptoListed(count: 2), .invalidPolicyID, .policyIDRefused, .otherEntryRefused,
         .listedEntryRefused(title: "Old take"), .listedEntryRefused(title: nil), .payloadNotIngested,
+        .ingestUnconfirmed,
         .recordingBelongsToAnotherAccount(title: "Old take"), .recordingHasNoOwner, .manifestNotStored, .contentBlocked,
     ]
 

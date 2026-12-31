@@ -78,6 +78,67 @@ final class FinishLaterTests: XCTestCase {
         assertEqual(try await h.listed(), listed, context, file: file, line: line)
     }
 
+    // MARK: - An ingest that outlasts its wait
+
+    /// The node confirms the archive after the publish stopped waiting: what the failure kept lists it, across a relaunch,
+    /// and one push stays one push.
+    func testAnArchiveConfirmedAfterTheWaitIsListedWithoutAnotherPush() async throws {
+        let h = PublisherHarness(for: self, ingestTimeout: 5)
+        await h.stub.setBlobSizes([nil])
+        let uploaded = Slot<[UnlistedPublication]>([])
+        let outcome = await h.publish(onUploaded: { unlisted in uploaded.change { $0.append(unlisted) } })
+        let failed = try XCTUnwrap(outcome.atCommit, "\(outcome)")
+        XCTAssertEqual(failed.error, .ingestUnconfirmed)
+        XCTAssertEqual(uploaded.value, [failed.unlisted], "the value the app had from the upload")
+        XCTAssertEqual(h.published.archives(sub: sub)[PublisherHarness.hash]?.state, .uploaded)
+        let kept = try JSONDecoder().decode(UnlistedPublication.self, from: JSONEncoder().encode(failed.unlisted))
+
+        // Still not there: nothing is signed or pushed, and the value lists it another time.
+        let later = await relaunched(h)
+        let early = await failure { try await later.publisher.list(kept) }
+        XCTAssertEqual(early as? IrohPublishError, .payloadNotIngested)
+        XCTAssertEqual(later.passkey.prompts.count, 0)
+        assertEqual(try await later.listed(), nil)
+
+        await h.stub.setBlobSizes([PublisherHarness.size])
+        let entry = try await later.publisher.list(kept)
+
+        XCTAssertEqual(entry.contentID, policyID)
+        assertEqual(try await later.listed(), [policyID])
+        assertEqual(await h.pushes(), 1)
+        assertEqual(await later.pushes(), 0, "uploaded again")
+        XCTAssertEqual(later.published.links(sub: sub), [policyID: fileKey])
+    }
+
+    /// The same in the app that ran the publish, once the node holds the archive: the signed update is sent as it is.
+    func testTheKeptUpdateListsAnArchiveConfirmedAfterTheWait() async throws {
+        let h = PublisherHarness(for: self, ingestTimeout: 5)
+        await h.stub.setBlobSizes([nil])
+        let outcome = await h.publish()
+        let kept = try XCTUnwrap(outcome.atCommit?.prepared, "\(outcome)")
+        await h.stub.setBlobSizes([PublisherHarness.size])
+
+        let entry = try await h.publisher.commit(kept)
+
+        XCTAssertEqual(entry.contentID, policyID)
+        assertEqual(try await h.listed(), [policyID])
+        assertEqual(await h.pushes(), 1)
+        XCTAssertEqual(h.passkey.prompts.count, 1, "no other signature")
+    }
+
+    /// Another account signed in during the wait: the update is kept for the one that published.
+    func testASessionThatChangedInTheIngestWaitKeepsTheUpdate() async throws {
+        let h = PublisherHarness(for: self, ingestTimeout: 5)
+        await h.stub.setBlobSizes([nil])
+        let session = h.session
+        h.clock.onSleep { session.value = nil }
+        let outcome = await h.publish()
+        let failed = try XCTUnwrap(outcome.atCommit, "\(outcome)")
+        XCTAssertEqual(failed.error, .notSignedIn)
+        XCTAssertNotNil(failed.prepared)
+        assertEqual(await h.puts().count, 0)
+    }
+
     // MARK: - A newer archive
 
     /// The first archive was uploaded and not listed, the recording was protected again, and that archive was published.

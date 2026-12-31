@@ -43,9 +43,11 @@ import Testing
         #expect(RedirectingStub.requested(host: host) == ["/start"])
 
         // The stub does redirect: a session that may follow does.
-        let (_, followed) = try await session.data(for: request)
+        let (following, elsewhere) = RedirectingStub.session(status: status, follows: true)
+        defer { following.invalidateAndCancel() }
+        let (_, followed) = try await following.data(from: try #require(URL(string: "https://\(elsewhere)/start")))
         #expect((followed as? HTTPURLResponse)?.statusCode == 200)
-        #expect(RedirectingStub.requested(host: host) == ["/start", "/start", "/elsewhere"])
+        #expect(RedirectingStub.requested(host: elsewhere) == ["/start", "/elsewhere"])
     }
 }
 
@@ -341,17 +343,23 @@ private final class EndlessStub: URLProtocol {
 }
 
 /// Answers every request to one host with a redirect to `/elsewhere` there, which answers 200.
+///
+/// A protocol isn't told whether its redirect is followed, and has to end each way differently. One that is refused has to
+/// give the 3xx itself as the answer, or the request never ends. One that is followed must not: the session then has both the
+/// redirect and a complete answer, and now and then takes the 3xx for the answer.
 final class RedirectingStub: URLProtocol {
     private struct Host {
         var status: Int
+        var follows: Bool
         var paths: [String] = []
     }
 
     private static let hosts = Mutex<[String: Host]>([:])
 
-    static func session(status: Int) -> (session: URLSession, host: String) {
+    /// - Parameter follows: Whether the requests to the host follow the redirect.
+    static func session(status: Int, follows: Bool = false) -> (session: URLSession, host: String) {
         let host = "\(UUID().uuidString.lowercased()).example"
-        hosts.withLock { $0[host] = Host(status: status) }
+        hosts.withLock { $0[host] = Host(status: status, follows: follows) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RedirectingStub.self]
         return (URLSession(configuration: configuration), host)
@@ -365,15 +373,18 @@ final class RedirectingStub: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url, let host = url.host(), let target = URL(string: "https://\(host)/elsewhere"),
-              let status = Self.hosts.withLock({ hosts -> Int? in
+              let answer = Self.hosts.withLock({ hosts -> Host? in
                   hosts[host]?.paths.append(url.path)
-                  return hosts[host]?.status
+                  return hosts[host]
               }) else { return }
         let redirects = url.path != target.path
-        guard let response = HTTPURLResponse(url: url, statusCode: redirects ? status : 200, httpVersion: "HTTP/1.1",
+        guard let response = HTTPURLResponse(url: url, statusCode: redirects ? answer.status : 200, httpVersion: "HTTP/1.1",
                                              headerFields: redirects ? ["Location": target.absoluteString] : [:])
         else { return }
-        if redirects { client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response) }
+        if redirects {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+            if answer.follows { return }
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)
     }
