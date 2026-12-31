@@ -23,14 +23,24 @@ public enum KASPublicKeyError: Error, LocalizedError {
     }
 }
 
+/// Sends one request to the KAS and returns its answer.
+typealias KASPublicKeySend = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
 /// Service for fetching and caching KAS public key
 public actor KASPublicKeyService {
     private let kasURL: URL
+    /// The public key request goes through here (injectable in tests).
+    private let send: KASPublicKeySend
     private var cachedPublicKey: Data?
     private var cachedKasMetadata: KasMetadata?
 
     public init(kasURL: URL) {
+        self.init(kasURL: kasURL, send: { try await URLSession.shared.data(for: $0) })
+    }
+
+    init(kasURL: URL, send: @escaping KASPublicKeySend) {
         self.kasURL = kasURL
+        self.send = send
     }
 
     static func isLoopbackHost(_ host: String) -> Bool {
@@ -97,7 +107,7 @@ public actor KASPublicKeyService {
         print("📡 Fetching KAS public key from \(url)")
 
         // Fetch public key
-        let (data, response) = try await URLSession.shared.data(from: url)
+        let (data, response) = try await send(URLRequest(url: url))
 
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {

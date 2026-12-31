@@ -65,7 +65,12 @@ public actor NTDFStreamingManager {
     /// Initialize with KAS URL
     /// - Parameter kasURL: The KAS server URL (e.g., https://platform.arkavo.net)
     public init(kasURL: URL) {
-        self.kasService = KASPublicKeyService(kasURL: kasURL)
+        self.init(kasService: KASPublicKeyService(kasURL: kasURL))
+    }
+
+    /// A manager over `kasService`, which tests give a fixed answer.
+    init(kasService: KASPublicKeyService) {
+        self.kasService = kasService
         self.rtmpPublisher = RTMPPublisher()
     }
 
