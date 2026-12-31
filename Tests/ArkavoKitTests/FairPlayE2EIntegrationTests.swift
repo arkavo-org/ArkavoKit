@@ -1,11 +1,14 @@
 import AVFoundation
 import Foundation
+import Security
+import Synchronization
 import Testing
 @testable import ArkavoSocial
 @testable import ArkavoMediaKit
 
-/// End-to-end integration tests for FairPlay with the production server (https://platform.arkavo.net)
-/// These tests verify the complete pipeline from content encryption through key delivery
+/// Integration tests for FairPlay, from content encryption through key delivery. The tests that ask the server itself run
+/// only when the environment says so: ARKAVO_LIVE_TESTS for the public endpoints, ARKAVO_TOKEN for a session. Neither is
+/// set in CI, and every other test runs without the network.
 @Suite("FairPlay E2E Integration Tests")
 struct FairPlayE2EIntegrationTests {
 
@@ -17,6 +20,9 @@ struct FairPlayE2EIntegrationTests {
     /// session to the token's subject), so the tests that start a session run only with it.
     static let token = ProcessInfo.processInfo.environment["ARKAVO_TOKEN"].flatMap { $0.isEmpty ? nil : $0 }
 
+    /// Set, to anything, to run the tests of the server's public endpoints.
+    static let asksServer = ProcessInfo.processInfo.environment["ARKAVO_LIVE_TESTS"]?.isEmpty == false
+
     // Test fixtures
     let testSPS = Data([0x67, 0x64, 0x00, 0x1F, 0xAC, 0xD9, 0x40, 0x50,
                         0x05, 0xBB, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00,
@@ -26,7 +32,8 @@ struct FairPlayE2EIntegrationTests {
 
     // MARK: - Server Connectivity Tests
 
-    @Test("Server: KAS public key endpoint accessible")
+    @Test("Server: KAS public key endpoint accessible",
+          .enabled(if: FairPlayE2EIntegrationTests.asksServer, "needs ARKAVO_LIVE_TESTS: asks the server itself"))
     func kasPublicKeyEndpoint() async throws {
         let url = URL(string: "https://platform.arkavo.net/kas/v2/kas_public_key?algorithm=rsa:2048")!
         let (data, response) = try await URLSession.shared.data(from: url)
@@ -49,7 +56,8 @@ struct FairPlayE2EIntegrationTests {
         print("   Key ID: \(json?["kid"] ?? "unknown")")
     }
 
-    @Test("Server: FairPlay certificate endpoint accessible")
+    @Test("Server: FairPlay certificate endpoint accessible",
+          .enabled(if: FairPlayE2EIntegrationTests.asksServer, "needs ARKAVO_LIVE_TESTS: asks the server itself"))
     func fairPlayCertificateEndpoint() async throws {
         let url = serverURL.appendingPathComponent("media/v1/certificate")
         let (data, response) = try await URLSession.shared.data(from: url)
@@ -104,9 +112,11 @@ struct FairPlayE2EIntegrationTests {
 
     // MARK: - TDF Manifest Builder Tests
 
-    @Test("TDFManifestBuilder: Fetch and wrap key with real KAS")
-    func tdfManifestBuilderRealKAS() async throws {
-        let builder = TDFManifestBuilder(kasURL: serverURL)
+    @Test("TDFManifestBuilder: Fetch and wrap key with the KAS's answer")
+    func tdfManifestBuilderKASAnswer() async throws {
+        let (session, kasURL) = try KASKeyStub.session()
+        defer { session.invalidateAndCancel() }
+        let builder = TDFManifestBuilder(kasURL: kasURL, urlSession: session)
 
         // Generate test content key
         let contentKey = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
@@ -126,7 +136,7 @@ struct FairPlayE2EIntegrationTests {
 
         let keyAccess = manifest.encryptionInformation.keyAccess[0]
         #expect(keyAccess.type == "wrapped")
-        #expect(keyAccess.url == serverURL.absoluteString)
+        #expect(keyAccess.url == kasURL.absoluteString)
         #expect(!keyAccess.wrappedKey.isEmpty, "Wrapped key should not be empty")
 
         // Verify wrapped key is RSA-2048 size (256 bytes when base64 decoded)
@@ -134,7 +144,7 @@ struct FairPlayE2EIntegrationTests {
             #expect(wrappedKeyData.count == 256, "RSA-2048 wrapped key should be 256 bytes")
         }
 
-        print("✅ TDFManifestBuilder works with real KAS")
+        print("✅ TDFManifestBuilder works with the KAS's answer")
         print("   Wrapped key size: \(keyAccess.wrappedKey.count) chars (base64)")
     }
 
@@ -253,7 +263,9 @@ struct FairPlayE2EIntegrationTests {
         print("Asset ID: \(assetID)")
 
         // 2. Build TDF manifest
-        let builder = TDFManifestBuilder(kasURL: serverURL)
+        let (session, kasURL) = try KASKeyStub.session()
+        defer { session.invalidateAndCancel() }
+        let builder = TDFManifestBuilder(kasURL: kasURL, urlSession: session)
         let manifest = try builder.buildManifest(
             contentKey: contentKey,
             iv: iv,
@@ -465,6 +477,50 @@ struct FairPlayE2EIntegrationTests {
         sample.append(nalType)
         sample.append(Data(repeating: 0xAB, count: payloadSize - 1))
         return sample
+    }
+}
+
+// MARK: - The KAS's answer
+
+/// Answers the public key request to one host with an RSA-2048 key generated for it, and any other request with a 404.
+private final class KASKeyStub: URLProtocol {
+    private static let answers = Mutex<[String: Data]>([:])
+
+    static func session() throws -> (session: URLSession, kasURL: URL) {
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048]
+        let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil).flatMap(SecKeyCopyPublicKey))
+        let pkcs1 = try #require(SecKeyCopyExternalRepresentation(key, nil) as Data?)
+        let spki = Data(rsa2048SPKIHeader) + pkcs1
+        let pem = "-----BEGIN PUBLIC KEY-----\n\(spki.base64EncodedString(options: .lineLength64Characters))\n-----END PUBLIC KEY-----\n"
+        let host = "\(UUID().uuidString.lowercased()).test"
+        let answer = try JSONEncoder().encode(["public_key": pem, "kid": "rsa:2048"])
+        answers.withLock { $0[host] = answer }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [KASKeyStub.self]
+        return (URLSession(configuration: configuration), try #require(URL(string: "https://\(host)")))
+    }
+
+    /// What precedes a PKCS #1 RSA-2048 public key with a 65537 exponent in its SubjectPublicKeyInfo.
+    private static let rsa2048SPKIHeader: [UInt8] = [
+        0x30, 0x82, 0x01, 0x22, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86,
+        0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x01, 0x0F, 0x00,
+    ]
+
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host() else { return }
+        let isKeyRequest = request.httpMethod == "GET"
+            && url.absoluteString == "https://\(host)/kas/v2/kas_public_key?algorithm=rsa:2048"
+        let answer = isKeyRequest ? Self.answers.withLock { $0[host] } : nil
+        guard let response = HTTPURLResponse(url: url, statusCode: answer == nil ? 404 : 200, httpVersion: "HTTP/1.1",
+                                             headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer ?? Data())
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 
